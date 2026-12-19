@@ -3932,6 +3932,23 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
+  Widget _badgeChip(String b) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: Colors.black45,
+      border: Border.all(color: Colors.white24),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text(
+      b,
+      style: const TextStyle(
+        fontSize: 10,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.4,
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final fit = switch (_fitMode) {
@@ -4170,6 +4187,26 @@ class _PlayerPageState extends State<PlayerPage> {
                         icon: const Icon(Icons.arrow_back_ios_new, size: 20),
                         onPressed: () => Navigator.pop(context),
                       ),
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black45,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Text(
+                            _epName.isEmpty
+                                ? widget.title
+                                : '${widget.title} · $_epName',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ),
                       const Spacer(),
                       _iconBtn(Icons.photo_camera_outlined, '截图', _screenshot),
                       const SizedBox(width: 6),
@@ -4196,7 +4233,16 @@ class _PlayerPageState extends State<PlayerPage> {
                         }
                       }),
                       const SizedBox(width: 6),
-                      _iconBtn(Icons.subtitles_outlined, '字幕', _showSettings),
+                      _iconBtn(Icons.cast_outlined, '投屏', () {
+                        _toast('投屏：请用系统 AirPlay 镜像，或画中画播放');
+                      }),
+                      const SizedBox(width: 6),
+                      _iconBtn(Icons.audiotrack_outlined, '音频', _showSettings),
+                      const SizedBox(width: 6),
+                      _iconBtn(Icons.subtitles_outlined, '弹幕', () {
+                        setState(() => _danmaku = !_danmaku);
+                        _toast(_danmaku ? '暂无弹幕源' : '弹幕已关');
+                      }),
                       const SizedBox(width: 6),
                       _iconBtn(Icons.settings_outlined, '设置', _showSettings),
                       const SizedBox(width: 12),
@@ -4211,6 +4257,22 @@ class _PlayerPageState extends State<PlayerPage> {
                     ],
                   ),
                 ),
+              ),
+              Positioned(
+                left: 14,
+                top: MediaQuery.of(context).size.height / 2 - 22,
+                child: _iconBtn(Icons.lock_open, '锁屏', () {
+                  setState(() => _locked = true);
+                  _hideTimer?.cancel();
+                }),
+              ),
+              Positioned(
+                right: 14,
+                top: MediaQuery.of(context).size.height / 2 - 22,
+                child: _iconBtn(Icons.lock_open, '锁屏', () {
+                  setState(() => _locked = true);
+                  _hideTimer?.cancel();
+                }),
               ),
               // 底部区：徽章 + 进度 + 控件
               Positioned(
@@ -4269,33 +4331,39 @@ class _PlayerPageState extends State<PlayerPage> {
                                 maxWidth:
                                     MediaQuery.of(context).size.width / 2,
                               ),
-                              child: Wrap(
-                                alignment: WrapAlignment.end,
-                                spacing: 6,
-                                runSpacing: 4,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  for (final b in _badges)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black45,
-                                        border: Border.all(
-                                          color: Colors.white24,
-                                        ),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        b,
-                                        style: const TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w600,
-                                          letterSpacing: 0.4,
-                                        ),
-                                      ),
-                                    ),
+                                  Wrap(
+                                    alignment: WrapAlignment.end,
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      for (final b in _badges.where(
+                                        (b) =>
+                                            b.contains('KB/s') ||
+                                            b.contains('MB/s') ||
+                                            b.contains('FPS'),
+                                      ))
+                                        _badgeChip(b),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    alignment: WrapAlignment.end,
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      for (final b in _badges.where(
+                                        (b) =>
+                                            !b.contains('KB/s') &&
+                                            !b.contains('MB/s') &&
+                                            !b.contains('FPS'),
+                                      ))
+                                        _badgeChip(b),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),
@@ -4428,11 +4496,6 @@ class _PlayerPageState extends State<PlayerPage> {
                           _pill(_currentLabel, _showQualities),
                           const SizedBox(width: 8),
                           _pill('${_rate}x', _showSettings),
-                          const SizedBox(width: 8),
-                          _iconBtn(Icons.lock_open, '锁屏', () {
-                            setState(() => _locked = true);
-                            _hideTimer?.cancel();
-                          }),
                         ],
                       ),
                     ],
