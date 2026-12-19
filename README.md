@@ -16,7 +16,7 @@ Flutter UI + 内嵌 NodeMobile（Node 18.20.4）运行 CatPaw 源包的最小 iO
 
 ## 构建
 
-GitHub Actions（macos-14）自动构建未签名 IPA：
+GitHub Actions（macos-15）自动构建未签名 IPA：
 下载 NodeMobile.xcframework → flutter pub get → tool/patch_ios.py 补丁
 Xcode 工程（嵌入 framework、NodeRunner、bootstrap.js）→
 `flutter build ios --release --no-codesign` → 打包 IPA 上传 artifact 并发 Release。
