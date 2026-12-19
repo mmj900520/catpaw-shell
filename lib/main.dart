@@ -466,7 +466,7 @@ class _WebPageState extends State<WebPage> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _web.reload),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: () => _web.reload()),
         ],
       ),
       body: WebViewWidget(controller: _web),
