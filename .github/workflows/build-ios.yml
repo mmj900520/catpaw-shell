@@ -1,0 +1,62 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download NodeMobile.xcframework
+        run: |
+          mkdir -p ios/Frameworks
+          curl -sL -o /tmp/nodemobile-ios.zip \
+            https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-ios.zip
+          unzip -q -o /tmp/nodemobile-ios.zip 'NodeMobile.xcframework/*' -d ios/Frameworks
+          ls ios/Frameworks/NodeMobile.xcframework
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Pub get and patch Xcode project
+        run: |
+          flutter pub get
+          python3 tool/patch_ios.py
+          python3 tool/gen_icons.py
+
+      - name: Analyze
+        run: dart analyze lib/main.dart || true
+
+      - name: Build unsigned iOS app
+        run: flutter build ios --release --no-codesign
+
+      - name: Package IPA
+        run: |
+          cd build/ios/iphoneos
+          mkdir -p Payload
+          cp -R Runner.app Payload/
+          zip -qry catpaw-shell-unsigned.ipa Payload
+          ls -lh catpaw-shell-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catpaw-shell-unsigned-ipa
+          path: build/ios/iphoneos/catpaw-shell-unsigned.ipa
+
+      - name: Publish release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: spike-${{ github.run_number }}
+          name: CatPaw shell spike ${{ github.run_number }}
+          files: build/ios/iphoneos/catpaw-shell-unsigned.ipa
