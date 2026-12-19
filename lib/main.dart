@@ -3037,6 +3037,10 @@ class _PlayerPageState extends State<PlayerPage> {
   double _dragTotalDy = 0;
   double _dragStartBrightness = 0.7;
   double _dragStartRate = 1.0;
+  double _volume = 100;
+  double _dragStartVolume = 100;
+  double _rateBeforeLongPress = 1.0;
+  double _longPressStartY = 0;
   Duration _dragStartPos = Duration.zero;
   double _dragTotalDx = 0;
 
@@ -3950,6 +3954,7 @@ class _PlayerPageState extends State<PlayerPage> {
           _dragTotalDy = 0;
           _dragStartBrightness = _brightness;
           _dragStartRate = _rate;
+          _dragStartVolume = _volume;
         },
         onVerticalDragUpdate: (d) {
           if (_locked) return;
@@ -3970,14 +3975,14 @@ class _PlayerPageState extends State<PlayerPage> {
               _brightness,
             );
           } else {
-            // 右侧上下滑：倍速（上滑加速，0.25 档）
-            final raw = (_dragStartRate - _dragTotalDy / 160).clamp(0.5, 3.0);
-            final snapped = (raw * 4).round() / 4;
-            if (snapped != _rate) {
-              setState(() => _rate = snapped);
-              _player.setRate(snapped);
-            }
-            _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 2.5);
+            // 右侧上下滑：音量（上滑变大）
+            _volume = (_dragStartVolume - _dragTotalDy / 2.8).clamp(0, 100);
+            _player.setVolume(_volume);
+            _showHud(
+              '音量 ${_volume.round()}%',
+              _volume == 0 ? Icons.volume_off : Icons.volume_up,
+              _volume / 100,
+            );
           }
         },
         onHorizontalDragStart: (d) {
@@ -4017,6 +4022,31 @@ class _PlayerPageState extends State<PlayerPage> {
           );
           _player.seek(_player.state.position + delta);
           _toast(delta.isNegative ? '后退 $sec 秒' : '前进 $sec 秒');
+        },
+        onLongPressStart: (d) {
+          if (_locked) return;
+          _rateBeforeLongPress = _rate;
+          _longPressStartY = d.globalPosition.dy;
+          setState(() => _rate = 3.0);
+          _player.setRate(3.0);
+          _showHud('倍速 3.0x · 上下滑调节', Icons.speed, 0.75);
+        },
+        onLongPressMoveUpdate: (d) {
+          if (_locked) return;
+          final dy = d.globalPosition.dy - _longPressStartY;
+          final raw = (3.0 - dy / 120).clamp(0.5, 4.0);
+          final snapped = (raw * 4).round() / 4;
+          if (snapped != _rate) {
+            setState(() => _rate = snapped);
+            _player.setRate(snapped);
+          }
+          _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 3.5);
+        },
+        onLongPressEnd: (d) {
+          if (_locked) return;
+          setState(() => _rate = _rateBeforeLongPress);
+          _player.setRate(_rateBeforeLongPress);
+          _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 3.5);
         },
         child: Stack(
           fit: StackFit.expand,
@@ -4145,8 +4175,19 @@ class _PlayerPageState extends State<PlayerPage> {
                         );
                       }),
                       const SizedBox(width: 6),
-                      _iconBtn(Icons.picture_in_picture_alt, '画中画', () {
-                        _toast('当前 MPV 内核未开放画中画');
+                      _iconBtn(Icons.picture_in_picture_alt, '画中画', () async {
+                        final ok = await const MethodChannel('catpaw/node')
+                            .invokeMethod<bool>('startPiP', {
+                              'url': _currentUrl,
+                              'headers': _headers,
+                              'position': _player.state.position.inMilliseconds,
+                            })
+                            .catchError((_) => false);
+                        if (ok == true) {
+                          _player.pause();
+                        } else {
+                          _toast('画中画启动失败（该片源可能不支持系统播放器）');
+                        }
                       }),
                       const SizedBox(width: 6),
                       _iconBtn(Icons.subtitles_outlined, '字幕', _showSettings),
@@ -4217,7 +4258,11 @@ class _PlayerPageState extends State<PlayerPage> {
                           const SizedBox(width: 16),
                           // 右下角片源徽章
                           if (_badges.isNotEmpty)
-                            Flexible(
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth:
+                                    MediaQuery.of(context).size.width / 2,
+                              ),
                               child: Wrap(
                                 alignment: WrapAlignment.end,
                                 spacing: 6,

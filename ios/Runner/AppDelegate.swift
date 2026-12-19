@@ -1,8 +1,15 @@
+import AVFoundation
+import AVKit
 import Flutter
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate,
+  AVPictureInPictureControllerDelegate
+{
+  var pipPlayer: AVPlayer?
+  var pipLayer: AVPlayerLayer?
+  var pipController: AVPictureInPictureController?
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -34,6 +41,46 @@ import UIKit
         result(Double(UIScreen.main.brightness))
         return
       }
+      if call.method == "startPiP" {
+        guard AVPictureInPictureController.isPictureInPictureSupported(),
+          let args = call.arguments as? [String: Any],
+          let urlStr = args["url"] as? String,
+          let url = URL(string: urlStr)
+        else {
+          result(false)
+          return
+        }
+        let headers = args["headers"] as? [String: String] ?? [:]
+        let posMs = (args["position"] as? NSNumber)?.doubleValue ?? 0
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let asset = AVURLAsset(
+          url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let item = AVPlayerItem(asset: asset)
+        let player = AVPlayer(playerItem: item)
+        if posMs > 0 {
+          player.seek(to: CMTime(seconds: posMs / 1000, preferredTimescale: 600))
+        }
+        let layer = AVPlayerLayer(player: player)
+        layer.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
+        layer.isHidden = true
+        let window = UIApplication.shared.connectedScenes
+          .compactMap { $0 as? UIWindowScene }
+          .flatMap { $0.windows }
+          .first { $0.isKeyWindow }
+        window?.layer.addSublayer(layer)
+        self.pipPlayer = player
+        self.pipLayer = layer
+        let controller = AVPictureInPictureController(playerLayer: layer)
+        controller?.delegate = self
+        self.pipController = controller
+        player.play()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+          controller?.startPictureInPicture()
+        }
+        result(controller != nil)
+        return
+      }
       if call.method == "status" {
         result(NodeRunner.isRunning())
         return
@@ -58,5 +105,15 @@ import UIKit
       ])
       result("started")
     }
+  }
+
+  func pictureInPictureControllerDidStopPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    pipPlayer?.pause()
+    pipLayer?.removeFromSuperlayer()
+    pipPlayer = nil
+    pipLayer = nil
+    pipController = nil
   }
 }
