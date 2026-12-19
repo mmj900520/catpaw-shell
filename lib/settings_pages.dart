@@ -290,6 +290,25 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               setDivider(),
               setRow(
+                Icons.settings_outlined,
+                '通用配置',
+                activeSub.isEmpty
+                    ? '当前订阅包的站源管理与配置'
+                    : '随当前订阅「${activeSub['name']}」走 · 站源管理与配置',
+                () async {
+                  await appState.ensureService();
+                  if (!context.mounted) return;
+                  pushPage(
+                    context,
+                    WebPage(
+                      title: '通用配置',
+                      url: NodeEngine.normalize('$kBase/website'),
+                    ),
+                  );
+                },
+              ),
+              setDivider(),
+              setRow(
                 Icons.live_tv_outlined,
                 '直播',
                 '直播源与全局 EPG、屏蔽分类 · ${appState.liveSources.length} 个源',
