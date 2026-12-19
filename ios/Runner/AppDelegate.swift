@@ -17,6 +17,12 @@ import UIKit
       name: "catpaw/node",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())
     channel.setMethodCallHandler { call, result in
+      if call.method == "battery" {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let level = UIDevice.current.batteryLevel
+        result(level < 0 ? -1 : Int(level * 100))
+        return
+      }
       if call.method == "status" {
         result(NodeRunner.isRunning())
         return
