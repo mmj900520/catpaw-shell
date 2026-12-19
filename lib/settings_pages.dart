@@ -922,10 +922,6 @@ class _LiveSettingsPageState extends State<LiveSettingsPage> {
       if (mounted) toast(context, '地址要以 http 开头');
       return;
     }
-    if (appState.subscriptions.any((e) => e['url'] == url && e != sub)) {
-      if (mounted) toast(context, '这个地址已经添加过了');
-      return;
-    }
     final src = <String, dynamic>{
       'name': nameCtrl.text.trim().isEmpty ? '直播源' : nameCtrl.text.trim(),
       'url': url,
