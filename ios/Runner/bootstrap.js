@@ -4,6 +4,13 @@
  * argv: [node, bootstrap.js, dataDir, bundleDir, port]
  * Sets up the host contract the CatPaw bundle expects
  * (globalThis.catServerFactory / catDartServerPort), then starts it.
+ *
+ * Recovery: NodeMobile can only start once per process, so service
+ * recovery happens here at bundle level:
+ * - listen failure (port taken / socket invalid after backgrounding)
+ *   retries on a random port and writes the real port to port.txt;
+ * - Dart writes restart.request when health checks fail; we poll it
+ *   and re-run bundle.start() (merged bundle stops its old server).
  */
 const http = require('http');
 const fs = require('fs');
@@ -18,19 +25,105 @@ process.env.NODE_PATH = dataDir;
 process.env.DEV_HTTP_PORT = String(port);
 process.chdir(dataDir);
 
+const portFile = path.join(dataDir, 'port.txt');
+const restartFile = path.join(dataDir, 'restart.request');
+
+let bundle = null;
+let starting = false;
+let lastRestartAt = 0;
+
 globalThis.catServerFactory = (handle) => {
   const server = http.createServer((req, res) => handle(req, res));
+  let listenArgs = null;
+  const origListen = server.listen.bind(server);
+  server.listen = (...args) => {
+    listenArgs = args;
+    return origListen(...args);
+  };
   server.on('listening', () => {
     try {
       const addr = server.address();
       console.log('[shell] node listening on ' + (addr && addr.port));
-      fs.writeFileSync(path.join(dataDir, 'port.txt'), String(addr.port));
+      if (addr && addr.port) fs.writeFileSync(portFile, String(addr.port));
     } catch (e) {}
   });
-  server.on('error', (e) => console.error('[shell] server error', e && e.message));
+  server.on('error', (e) => {
+    console.error('[shell] server error', e && e.message);
+    // Port taken or socket died (e.g. after long backgrounding):
+    // re-listen on a random port; Dart syncs via port.txt.
+    if (!server.listening && listenArgs) {
+      const cb = listenArgs.find((a) => typeof a === 'function');
+      setTimeout(() => {
+        try { origListen({ port: 0, host: '127.0.0.1' }, cb); } catch (err) {
+          console.error('[shell] re-listen failed', err && err.message);
+        }
+      }, 500);
+    }
+  });
   return server;
 };
 globalThis.catDartServerPort = () => 0;
+
+async function startBundle() {
+  if (starting) return;
+  starting = true;
+  try {
+    const configPath = path.join(bundleDir, 'index.config.js');
+    let config = {};
+    try {
+      delete require.cache[require.resolve(configPath)];
+      const cfg = require(configPath);
+      config = (cfg && cfg.default) || cfg || {};
+    } catch (e) {
+      console.error('[shell] config load failed, using {}', e && e.message);
+    }
+    if (!bundle) bundle = require(path.join(bundleDir, 'index.js'));
+    if (!bundle || typeof bundle.start !== 'function') {
+      throw new Error('bundle does not export start()');
+    }
+    // Merged bundle start() stops its previous server first.
+    await bundle.start(config);
+    console.log('[shell] bundle started');
+  } finally {
+    starting = false;
+  }
+}
+
+async function restartBundle(reason) {
+  const now = Date.now();
+  if (starting || now - lastRestartAt < 5000) return;
+  lastRestartAt = now;
+  console.log('[shell] restarting bundle:', reason);
+  try {
+    if (bundle && typeof bundle.stop === 'function') {
+      await Promise.race([
+        Promise.resolve(bundle.stop()).catch(() => {}),
+        new Promise((r) => setTimeout(r, 3000)),
+      ]);
+    }
+  } catch (e) {}
+  try {
+    await startBundle();
+  } catch (e) {
+    console.error('[shell] restart failed', e && e.stack || e);
+    try {
+      fs.writeFileSync(path.join(dataDir, 'node-error.txt'), String(e && e.stack || e));
+    } catch (_) {}
+  }
+}
+
+// Poll Dart's restart request flag.
+let lastRestartMtime = 0;
+try { lastRestartMtime = fs.statSync(restartFile).mtimeMs; } catch (e) {}
+setInterval(() => {
+  try {
+    const m = fs.statSync(restartFile).mtimeMs;
+    if (m > lastRestartMtime) {
+      lastRestartMtime = m;
+      restartBundle('dart-request');
+    }
+  } catch (e) {}
+}, 1500);
 
 process.on('uncaughtException', (e) => {
   console.error('[shell] uncaughtException', e && e.stack || e);
@@ -39,25 +132,7 @@ process.on('unhandledRejection', (e) => {
   console.error('[shell] unhandledRejection', e && e.stack || e);
 });
 
-async function main() {
-  const indexPath = path.join(bundleDir, 'index.js');
-  const configPath = path.join(bundleDir, 'index.config.js');
-  let config = {};
-  try {
-    const cfg = require(configPath);
-    config = (cfg && cfg.default) || cfg || {};
-  } catch (e) {
-    console.error('[shell] config load failed, using {}', e && e.message);
-  }
-  const bundle = require(indexPath);
-  if (!bundle || typeof bundle.start !== 'function') {
-    throw new Error('bundle does not export start()');
-  }
-  await bundle.start(config);
-  console.log('[shell] bundle started');
-}
-
-main().catch((e) => {
+startBundle().catch((e) => {
   console.error('[shell] start failed', e && e.stack || e);
   try {
     fs.writeFileSync(path.join(dataDir, 'node-error.txt'), String(e && e.stack || e));

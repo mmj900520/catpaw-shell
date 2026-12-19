@@ -17,6 +17,10 @@ import UIKit
       name: "catpaw/node",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())
     channel.setMethodCallHandler { call, result in
+      if call.method == "status" {
+        result(NodeRunner.isRunning())
+        return
+      }
       guard call.method == "start",
         let args = call.arguments as? [String: Any],
         let dataDir = args["dataDir"] as? String,

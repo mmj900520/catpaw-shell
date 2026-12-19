@@ -16,7 +16,10 @@ import 'package:webview_flutter/webview_flutter.dart';
 const String kDefaultSourceUrl =
     'https://raw.githubusercontent.com/mmj900520/catpaw-uzn/refs/heads/main/dist/index.js.md5';
 const int kNodePort = 9978;
-const String kBase = 'http://127.0.0.1:$kNodePort';
+
+/// 本地 Node 服务地址。端口是动态的：服务重启后可能换端口，
+/// 以 NodeEngine.currentPort 为准（bootstrap 写 port.txt，健康检查时同步）。
+String get kBase => NodeEngine.base;
 
 /// 播放地址解析：站源 play 接口的 url 可能是
 /// - 字符串：单个地址
@@ -125,37 +128,181 @@ class ShellApp extends StatelessWidget {
 class NodeEngine {
   static const _channel = MethodChannel('catpaw/node');
   static bool _started = false;
-  static Future<String> start(String dataDir, String bundleDir) async {
+
+  /// 当前本地服务端口。服务重启/换端口后由健康检查更新，
+  /// 所有本地请求都经 [normalize] 改写到这个端口，避免旧端口失效。
+  static int currentPort = kNodePort;
+  static String dataDir = '';
+  static String bundleDir = '';
+
+  /// 服务失效时的恢复回调（AppState 注册）：重启源服务并刷新站源。
+  static Future<bool> Function()? recoverHook;
+
+  static String get base => 'http://127.0.0.1:$currentPort';
+
+  static bool isLocalUrl(String url) {
+    final u = Uri.tryParse(url);
+    return u != null &&
+        (u.host == '127.0.0.1' || u.host == 'localhost' || u.host == '::1');
+  }
+
+  /// 把本地地址统一改写到当前端口；相对路径补上 base。
+  /// 站源 config 里写死的绝对地址（旧端口）靠这个兜底。
+  static String normalize(String url) {
+    if (url.isEmpty) return url;
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return url.startsWith('/') ? '$base$url' : '$base/$url';
+    }
+    if (isLocalUrl(url)) {
+      final u = Uri.parse(url);
+      return u
+          .replace(scheme: 'http', host: '127.0.0.1', port: currentPort)
+          .toString();
+    }
+    return url;
+  }
+
+  static Future<String> start(String data, String bundle) async {
+    dataDir = data;
+    bundleDir = bundle;
     if (_started) return 'already-running';
     final result = await _channel.invokeMethod<String>('start', {
-      'dataDir': dataDir,
-      'bundleDir': bundleDir,
-      'port': kNodePort,
+      'dataDir': data,
+      'bundleDir': bundle,
+      'port': currentPort,
     });
     _started = true;
     return result ?? 'started';
   }
+
+  /// Node 线程是否还活着（原生侧记录）。线程退出后 NodeMobile
+  /// 不能在同一进程重入，只能提示重启 App。
+  static Future<bool> isThreadAlive() async {
+    try {
+      return await _channel.invokeMethod<bool>('status') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// 从 bootstrap 写的 port.txt 同步实际监听端口。
+  static Future<int?> readPortFile() async {
+    if (dataDir.isEmpty) return null;
+    try {
+      final f = File('$dataDir/port.txt');
+      if (!await f.exists()) return null;
+      final p = int.tryParse((await f.readAsString()).trim());
+      return (p != null && p > 0 && p < 65536) ? p : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 写重启标记，bootstrap 轮询到后重启源服务（bundle.start）。
+  static Future<void> requestRestart() async {
+    if (dataDir.isEmpty) return;
+    try {
+      await File(
+        '$dataDir/restart.request',
+      ).writeAsString('${DateTime.now().millisecondsSinceEpoch}', flush: true);
+    } catch (_) {}
+  }
 }
 
 class Http {
-  static final HttpClient _client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 15);
+  static HttpClient _newClient() => HttpClient()
+    ..connectionTimeout = const Duration(seconds: 15)
+    ..idleTimeout = const Duration(seconds: 5)
+    // 本地服务和源包下载都不走系统代理（Surge TUN 仍生效）；
+    // 否则 127.0.0.1 请求可能被转到代理端口报 Connection refused。
+    ..findProxy = (_) => 'DIRECT';
+
+  static HttpClient _client = _newClient();
+
+  /// 回前台/恢复服务时丢弃旧连接池（切后台后连接多半已失效）。
+  static void resetClient() {
+    try {
+      _client.close(force: true);
+    } catch (_) {}
+    _client = _newClient();
+    _lastHealthOk = null;
+  }
+
+  static DateTime? _lastHealthOk;
+
+  /// 本地请求前健康检查：10 秒内通过过就跳过；不通则触发恢复。
+  static Future<void> _ensureLocal(String url) async {
+    if (!NodeEngine.isLocalUrl(url)) return;
+    final last = _lastHealthOk;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 10)) {
+      return;
+    }
+    if (await ping()) {
+      _lastHealthOk = DateTime.now();
+      return;
+    }
+    final hook = NodeEngine.recoverHook;
+    if (hook != null && await hook()) {
+      _lastHealthOk = DateTime.now();
+    }
+  }
+
+  /// 健康检查（不触发恢复逻辑，供恢复流程本身调用）。
+  static Future<bool> ping() async {
+    try {
+      final req = await _client
+          .getUrl(Uri.parse('${NodeEngine.base}/check'))
+          .timeout(const Duration(seconds: 3));
+      final resp = await req.close().timeout(const Duration(seconds: 3));
+      await resp.drain<void>().timeout(const Duration(seconds: 3));
+      return resp.statusCode >= 200 && resp.statusCode < 500;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static bool _isConnFailure(Object e) =>
+      e is SocketException || e is TimeoutException || e is HttpException;
+
+  /// 本地请求失败（连接拒绝/超时）时恢复服务后自动重试一次，
+  /// 重试地址按新端口重新 normalize。
+  static Future<T> _withLocalRetry<T>(
+    String url,
+    Future<T> Function(String url) run,
+  ) async {
+    final target = NodeEngine.normalize(url);
+    await _ensureLocal(target);
+    try {
+      return await run(NodeEngine.normalize(url));
+    } catch (e) {
+      if (!NodeEngine.isLocalUrl(target) || !_isConnFailure(e)) rethrow;
+      _lastHealthOk = null;
+      resetClient();
+      final hook = NodeEngine.recoverHook;
+      if (hook == null || !await hook()) rethrow;
+      _lastHealthOk = DateTime.now();
+      return run(NodeEngine.normalize(url));
+    }
+  }
 
   static Future<List<int>> getBytes(
     String url, {
     Duration timeout = const Duration(seconds: 30),
-  }) async {
-    final req = await _client.getUrl(Uri.parse(url));
-    req.headers.set('User-Agent', 'CatPawShell/0.2');
-    final resp = await req.close().timeout(timeout);
-    if (resp.statusCode != 200) {
-      throw HttpException('HTTP ${resp.statusCode} for $url');
-    }
-    final chunks = <int>[];
-    await for (final c in resp.timeout(timeout)) {
-      chunks.addAll(c);
-    }
-    return chunks;
+  }) {
+    return _withLocalRetry(url, (target) async {
+      final req = await _client.getUrl(Uri.parse(target));
+      req.headers.set('User-Agent', 'CatPawShell/0.2');
+      final resp = await req.close().timeout(timeout);
+      if (resp.statusCode != 200) {
+        throw HttpException('HTTP ${resp.statusCode} for $target');
+      }
+      final chunks = <int>[];
+      await for (final c in resp.timeout(timeout)) {
+        chunks.addAll(c);
+      }
+      return chunks;
+    });
   }
 
   static Future<dynamic> getJson(
@@ -166,22 +313,40 @@ class Http {
     return jsonDecode(utf8.decode(bytes, allowMalformed: true));
   }
 
+  /// 直连请求，不做健康检查/重试（恢复流程与启动轮询用，避免递归）。
+  static Future<dynamic> getJsonRaw(
+    String url, {
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final target = NodeEngine.normalize(url);
+    final req = await _client.getUrl(Uri.parse(target));
+    req.headers.set('User-Agent', 'CatPawShell/0.2');
+    final resp = await req.close().timeout(timeout);
+    final text = await resp.transform(utf8.decoder).join().timeout(timeout);
+    if (resp.statusCode != 200) {
+      throw HttpException('HTTP ${resp.statusCode} for $target');
+    }
+    return jsonDecode(text);
+  }
+
   static Future<dynamic> postJson(
     String url,
     Map<String, dynamic> body, {
     Duration timeout = const Duration(seconds: 60),
-  }) async {
-    final req = await _client.postUrl(Uri.parse(url));
-    req.headers.contentType = ContentType.json;
-    req.headers.set('User-Agent', 'CatPawShell/0.2');
-    req.add(utf8.encode(jsonEncode(body)));
-    final resp = await req.close().timeout(timeout);
-    final text = await resp.transform(utf8.decoder).join().timeout(timeout);
-    if (resp.statusCode != 200) {
-      throw HttpException('HTTP ${resp.statusCode}: $text');
-    }
-    if (text.trim().isEmpty) return <String, dynamic>{};
-    return jsonDecode(text);
+  }) {
+    return _withLocalRetry(url, (target) async {
+      final req = await _client.postUrl(Uri.parse(target));
+      req.headers.contentType = ContentType.json;
+      req.headers.set('User-Agent', 'CatPawShell/0.2');
+      req.add(utf8.encode(jsonEncode(body)));
+      final resp = await req.close().timeout(timeout);
+      final text = await resp.transform(utf8.decoder).join().timeout(timeout);
+      if (resp.statusCode != 200) {
+        throw HttpException('HTTP ${resp.statusCode}: $text');
+      }
+      if (text.trim().isEmpty) return <String, dynamic>{};
+      return jsonDecode(text);
+    });
   }
 }
 
@@ -197,7 +362,7 @@ class Site {
     (j['type'] as num?)?.toInt() ?? 3,
     '${j['api'] ?? ''}',
   );
-  String get apiBase => api.startsWith('http') ? api : '$kBase$api';
+  String get apiBase => NodeEngine.normalize(api);
 }
 
 class Vod {
@@ -227,6 +392,72 @@ class AppState extends ChangeNotifier {
   String playerPref = 'mpv'; // mpv | webview
   List<Map<String, dynamic>> history = [];
   List<Map<String, dynamic>> favorites = [];
+
+  /// 服务恢复成功后递增，首页据此重新加载当前站源。
+  int serviceGeneration = 0;
+  bool _serviceReadyOnce = false;
+  Future<bool>? _recovering;
+
+  AppState() {
+    NodeEngine.recoverHook = ensureService;
+  }
+
+  /// 健康检查 + 自动恢复：先同步 port.txt 的实际端口再 ping；
+  /// 不通则写重启标记让 bootstrap 重启源服务，等新端口就绪后
+  /// 刷新站源列表。单飞，重复调用共享同一次恢复。
+  Future<bool> ensureService() {
+    if (!_serviceReadyOnce || busy) return Future.value(false);
+    return _recovering ??= _ensureService().whenComplete(() {
+      _recovering = null;
+    });
+  }
+
+  Future<bool> _ensureService() async {
+    final filePort = await NodeEngine.readPortFile();
+    if (filePort != null) NodeEngine.currentPort = filePort;
+    if (await Http.ping()) return true;
+
+    setStatus('本地服务失效，正在恢复…');
+    Http.resetClient();
+    if (!await NodeEngine.isThreadAlive()) {
+      setStatus('Node 引擎已退出，请完全关闭后重新打开 App');
+      return false;
+    }
+    await NodeEngine.requestRestart();
+    // 等 bootstrap 重启完成：轮询 port.txt + /check，最多约 45 秒
+    for (var i = 0; i < 45; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final p = await NodeEngine.readPortFile();
+      if (p != null) NodeEngine.currentPort = p;
+      if (await Http.ping()) {
+        await _refreshConfig();
+        serviceGeneration++;
+        setStatus('就绪：${sites.length} 个站源');
+        notifyListeners();
+        return true;
+      }
+    }
+    setStatus('本地服务恢复失败，请完全关闭后重新打开 App');
+    return false;
+  }
+
+  Future<void> _refreshConfig() async {
+    try {
+      final c = await Http.getJsonRaw(
+        '$kBase/config',
+        timeout: const Duration(seconds: 15),
+      );
+      if (c is Map<String, dynamic>) {
+        final video = (c['video'] as Map?) ?? {};
+        final list = ((video['sites'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => Site.fromJson(e.cast<String, dynamic>()))
+            .toList();
+        if (list.isNotEmpty) sites = list;
+        homePageUrl = NodeEngine.normalize('${c['homePageUrl'] ?? ''}');
+      }
+    } catch (_) {}
+  }
 
   Future<void> loadPrefs() async {
     final p = await SharedPreferences.getInstance();
@@ -350,8 +581,11 @@ class AppState extends ChangeNotifier {
       setStatus('等待源服务就绪…');
       Map<String, dynamic>? config;
       for (var i = 0; i < 60; i++) {
+        // 同步 bootstrap 实际监听端口（可能不是默认 9978）
+        final p = await NodeEngine.readPortFile();
+        if (p != null) NodeEngine.currentPort = p;
         try {
-          final c = await Http.getJson(
+          final c = await Http.getJsonRaw(
             '$kBase/config',
             timeout: const Duration(seconds: 10),
           );
@@ -369,7 +603,8 @@ class AppState extends ChangeNotifier {
           .whereType<Map>()
           .map((e) => Site.fromJson(e.cast<String, dynamic>()))
           .toList();
-      homePageUrl = '${config['homePageUrl'] ?? ''}';
+      homePageUrl = NodeEngine.normalize('${config['homePageUrl'] ?? ''}');
+      _serviceReadyOnce = true;
       setStatus('就绪：${sites.length} 个站源');
     } catch (e) {
       setStatus('失败：$e');
@@ -388,16 +623,32 @@ class ShellPage extends StatefulWidget {
   State<ShellPage> createState() => _ShellPageState();
 }
 
-class _ShellPageState extends State<ShellPage> {
+class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   int _tab = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     () async {
       await appState.loadPrefs();
       await appState.loadSource();
     }();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // 回前台：旧连接池丢弃，健康检查本地服务，失效自动恢复
+      Http.resetClient();
+      appState.ensureService();
+    }
   }
 
   @override
@@ -556,10 +807,20 @@ class _HomeTabState extends State<HomeTab> {
     super.dispose();
   }
 
+  int _seenGeneration = 0;
+
   void _onState() {
     if (!mounted) return;
     if (_site == null && appState.sites.isNotEmpty) {
       _selectSite(appState.sites.first);
+    } else if (appState.serviceGeneration != _seenGeneration &&
+        _site != null &&
+        !_loading) {
+      // 服务刚恢复（端口可能已换）：用新站源对象重新加载当前站
+      _seenGeneration = appState.serviceGeneration;
+      final key = _site!.key;
+      final fresh = appState.sites.where((s) => s.key == key).firstOrNull;
+      if (fresh != null) _selectSite(fresh);
     }
     setState(() {});
   }
@@ -2924,7 +3185,8 @@ class _SettingsTabState extends State<SettingsTab> {
   void _openWeb(String title, String path) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => WebPage(title: title, url: '$kBase$path'),
+        builder: (_) =>
+            WebPage(title: title, url: NodeEngine.normalize(path)),
       ),
     );
   }
