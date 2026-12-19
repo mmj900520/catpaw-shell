@@ -1405,6 +1405,32 @@ class _HomeTabState extends State<HomeTab> {
                       ),
                     ),
                   const Spacer(),
+                  // 小地球：当前订阅包首页按钮页（通用配置/弹幕/AI助手/Cookie备份）
+                  InkWell(
+                    onTap: () async {
+                      await appState.ensureService();
+                      if (!context.mounted) return;
+                      final url = appState.homePageUrl.isNotEmpty
+                          ? appState.homePageUrl
+                          : NodeEngine.normalize('$kBase/homepage');
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => WebPage(title: 'CatPawPlay', url: url),
+                        ),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF232328),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.public, size: 20),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   InkWell(
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
