@@ -2537,6 +2537,244 @@ class _LibraryTabState extends State<LibraryTab> {
 }
 
 // ---------------- 设置 ----------------
+// ---------------- 网盘推送 ----------------
+/// 从分享文本里提取链接和提取码，识别平台。
+(String, String) extractShareLink(String text) {
+  final m = RegExp(r'https?://[^\s<>"）)]+').firstMatch(text);
+  var link = (m?.group(0) ?? text.trim()).replaceAll(RegExp(r'[，。；]+$'), '');
+  final pwd = RegExp(r'(?:提取码|密码|pwd)[：:\s]*([A-Za-z0-9]{4})')
+      .firstMatch(text)
+      ?.group(1);
+  if (pwd != null && !link.contains('pwd=')) {
+    link += '${link.contains('?') ? '&' : '?'}pwd=$pwd';
+  }
+  String platform = '链接';
+  const rules = {
+    'pan.quark.cn': '夸克网盘',
+    'drive.uc.cn': 'UC网盘',
+    'pan.baidu.com': '百度网盘',
+    '115.com': '115网盘',
+    'alipan.com': '阿里云盘',
+    'aliyundrive.com': '阿里云盘',
+    'cloud.189.cn': '天翼云盘',
+    '123pan': '123云盘',
+    'xunlei.com': '迅雷云盘',
+    'guangyapan': '光鸭云盘',
+    'drive.google.com': 'Google Drive',
+  };
+  for (final e in rules.entries) {
+    if (link.contains(e.key)) platform = e.value;
+  }
+  if (RegExp(r'\.(m3u8|mp4|mkv|mov|flv|ts)(\?|$)').hasMatch(link)) {
+    platform = '直链';
+  }
+  return (link, platform);
+}
+
+class PushPage extends StatefulWidget {
+  const PushPage({super.key});
+  @override
+  State<PushPage> createState() => _PushPageState();
+}
+
+class _PushPageState extends State<PushPage> {
+  final _ctrl = TextEditingController();
+  String _status = '';
+  bool _busy = false;
+  List<Map<String, dynamic>> _recent = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecent();
+  }
+
+  Future<void> _loadRecent() async {
+    final p = await SharedPreferences.getInstance();
+    final s = p.getString('pushRecent') ?? '[]';
+    try {
+      _recent = (jsonDecode(s) as List)
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList();
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _saveRecent(String link, String platform) async {
+    _recent.removeWhere((e) => e['link'] == link);
+    _recent.insert(0, {
+      'link': link,
+      'platform': platform,
+      'time': DateTime.now().millisecondsSinceEpoch,
+    });
+    if (_recent.length > 30) _recent = _recent.sublist(0, 30);
+    final p = await SharedPreferences.getInstance();
+    await p.setString('pushRecent', jsonEncode(_recent));
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (data?.text != null && data!.text!.isNotEmpty) {
+      _ctrl.text = data.text!;
+      setState(() => _status = '');
+    } else {
+      setState(() => _status = '剪贴板是空的');
+    }
+  }
+
+  Future<void> _submit([String? preset]) async {
+    final raw = (preset ?? _ctrl.text).trim();
+    if (raw.isEmpty) {
+      setState(() => _status = '先粘贴网盘分享链接');
+      return;
+    }
+    final (link, platform) = extractShareLink(raw);
+    if (!link.startsWith('http')) {
+      setState(() => _status = '没识别到链接，检查粘贴内容');
+      return;
+    }
+    await _saveRecent(link, platform);
+    if (!mounted) return;
+    // 直链直接播
+    if (platform == '直链') {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PlayerPage(
+            title: '直链播放',
+            url: link,
+            headers: const {},
+            qualities: [('原画', link)],
+          ),
+        ),
+      );
+      return;
+    }
+    // 网盘分享走包里的「推」推送站解析
+    Site? push;
+    for (final s in appState.sites) {
+      if (s.key.contains('push') || s.name.contains('推送')) {
+        push = s;
+        break;
+      }
+    }
+    if (push == null) {
+      setState(() => _status = '源包里没有推送站，先在设置里重新加载源');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _status = '正在解析 $platform 链接…';
+    });
+    try {
+      await Http.postJson('${push.apiBase}/init', {});
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _status = '';
+    });
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DetailPage(
+          site: push!,
+          vod: Vod(link, '$platform 推送', '', ''),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = _ctrl.text.trim().isEmpty
+        ? ''
+        : extractShareLink(_ctrl.text).$2;
+    return Scaffold(
+      appBar: AppBar(title: const Text('网盘推送')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
+        children: [
+          const Text(
+            '粘贴夸克 / UC / 百度 / 115 / 阿里等网盘分享链接，'
+            '或 m3u8/mp4 直链，解析后直接播放。带提取码的分享文本整段粘贴即可。',
+            style: TextStyle(color: Colors.grey, fontSize: 13),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _ctrl,
+            maxLines: 4,
+            style: const TextStyle(fontSize: 13),
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'https://pan.quark.cn/s/xxxx 提取码：abcd',
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                icon: const Icon(Icons.content_paste),
+                tooltip: '粘贴',
+                onPressed: _paste,
+              ),
+            ),
+          ),
+          if (preview.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '识别为：$preview',
+                style: const TextStyle(
+                  color: Color(0xFF5EA2FF),
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: _busy ? null : () => _submit(),
+            icon: const Icon(Icons.play_arrow),
+            label: Text(_busy ? '解析中…' : '解析并播放'),
+          ),
+          if (_status.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                _status,
+                style: const TextStyle(color: Colors.orangeAccent),
+              ),
+            ),
+          if (_recent.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(0, 24, 0, 8),
+              child: Text(
+                '最近推送',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+            ),
+            for (final r in _recent)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.cloud_outlined,
+                  color: Color(0xFF5EA2FF),
+                ),
+                title: Text(
+                  '${r['platform']}',
+                  style: const TextStyle(fontSize: 14),
+                ),
+                subtitle: Text(
+                  '${r['link']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                onTap: () => _submit('${r['link']}'),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
   @override
@@ -2629,6 +2867,15 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
             _groupLabel('数据'),
             _card([
+              _row(
+                Icons.cloud_upload_outlined,
+                '网盘推送',
+                '粘贴分享链接解析播放',
+                () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PushPage()),
+                ),
+              ),
+              const Divider(height: 1, indent: 56),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                 child: TextField(
