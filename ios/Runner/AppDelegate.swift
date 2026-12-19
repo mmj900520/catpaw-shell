@@ -23,6 +23,17 @@ import UIKit
         result(level < 0 ? -1 : Int(level * 100))
         return
       }
+      if call.method == "brightness" {
+        result(Double(UIScreen.main.brightness))
+        return
+      }
+      if call.method == "setBrightness" {
+        if let v = (call.arguments as? NSNumber)?.doubleValue {
+          UIScreen.main.brightness = CGFloat(max(0.05, min(1.0, v)))
+        }
+        result(Double(UIScreen.main.brightness))
+        return
+      }
       if call.method == "status" {
         result(NodeRunner.isRunning())
         return

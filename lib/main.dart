@@ -2306,6 +2306,31 @@ class _PlayerPageState extends State<PlayerPage> {
   DateTime _lastPosAdvance = DateTime.now();
   StreamSubscription<bool>? _bufSub;
   StreamSubscription<Duration>? _posSub;
+  // 手势：左滑亮度 / 右滑倍速 / 横滑进度
+  double _brightness = 0.7;
+  double? _origBrightness;
+  String _hud = '';
+  IconData _hudIcon = Icons.info_outline;
+  double? _hudValue;
+  Timer? _hudTimer;
+  double _dragStartX = 0;
+  double _dragTotalDy = 0;
+  double _dragStartBrightness = 0.7;
+  double _dragStartRate = 1.0;
+  Duration _dragStartPos = Duration.zero;
+  double _dragTotalDx = 0;
+
+  void _showHud(String text, IconData icon, [double? value]) {
+    _hudTimer?.cancel();
+    setState(() {
+      _hud = text;
+      _hudIcon = icon;
+      _hudValue = value;
+    });
+    _hudTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _hud = '');
+    });
+  }
 
   List<Episode> get _eps => widget.lines[_flag] ?? const [];
   Episode? get _curEp =>
@@ -2407,6 +2432,15 @@ class _PlayerPageState extends State<PlayerPage> {
     final p = await SharedPreferences.getInstance();
     _skipIntro = p.getInt('skipIntro:${widget.title}') ?? 0;
     _autoSwitch = p.getBool('playerAutoSwitch') ?? true;
+    try {
+      final b = await const MethodChannel(
+        'catpaw/node',
+      ).invokeMethod<double>('brightness');
+      if (b != null) {
+        _brightness = b;
+        _origBrightness = b;
+      }
+    } catch (_) {}
     _hwdec = p.getBool('playerHwdec') ?? true;
     _fitMode = p.getInt('playerFit') ?? 0;
     if (mounted) setState(() {});
@@ -2541,6 +2575,12 @@ class _PlayerPageState extends State<PlayerPage> {
     _errSub?.cancel();
     _bufSub?.cancel();
     _posSub?.cancel();
+    _hudTimer?.cancel();
+    if (_origBrightness != null) {
+      const MethodChannel(
+        'catpaw/node',
+      ).invokeMethod('setBrightness', _origBrightness);
+    }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _hdrController.detach().whenComplete(() => _player.dispose());
@@ -3164,6 +3204,70 @@ class _PlayerPageState extends State<PlayerPage> {
           setState(() => _show = !_show);
           if (_show) _armHide();
         },
+        onVerticalDragStart: (d) {
+          if (_locked) return;
+          _dragStartX = d.globalPosition.dx;
+          _dragTotalDy = 0;
+          _dragStartBrightness = _brightness;
+          _dragStartRate = _rate;
+        },
+        onVerticalDragUpdate: (d) {
+          if (_locked) return;
+          _dragTotalDy += d.delta.dy;
+          final w = MediaQuery.of(context).size.width;
+          if (_dragStartX < w / 2) {
+            // 左侧上下滑：亮度（上滑变亮）
+            _brightness = (_dragStartBrightness - _dragTotalDy / 280).clamp(
+              0.05,
+              1.0,
+            );
+            const MethodChannel(
+              'catpaw/node',
+            ).invokeMethod('setBrightness', _brightness);
+            _showHud(
+              '亮度 ${(_brightness * 100).round()}%',
+              Icons.brightness_6_outlined,
+              _brightness,
+            );
+          } else {
+            // 右侧上下滑：倍速（上滑加速，0.25 档）
+            final raw = (_dragStartRate - _dragTotalDy / 160).clamp(0.5, 3.0);
+            final snapped = (raw * 4).round() / 4;
+            if (snapped != _rate) {
+              setState(() => _rate = snapped);
+              _player.setRate(snapped);
+            }
+            _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 2.5);
+          }
+        },
+        onHorizontalDragStart: (d) {
+          if (_locked) return;
+          _dragTotalDx = 0;
+          _dragStartPos = _player.state.position;
+        },
+        onHorizontalDragUpdate: (d) {
+          if (_locked) return;
+          _dragTotalDx += d.delta.dx;
+          final dur = _player.state.duration;
+          if (dur <= Duration.zero) return;
+          final w = MediaQuery.of(context).size.width;
+          final deltaSec = _dragTotalDx / w * dur.inSeconds * 0.5;
+          var target = _dragStartPos + Duration(seconds: deltaSec.round());
+          if (target < Duration.zero) target = Duration.zero;
+          if (target > dur) target = dur;
+          _seekTarget = target;
+          _showHud(
+            '${deltaSec >= 0 ? '+' : ''}${deltaSec.round()}s  ${_fmt(target)} / ${_fmt(dur)}',
+            deltaSec >= 0 ? Icons.fast_forward : Icons.fast_rewind,
+            dur.inMilliseconds > 0
+                ? target.inMilliseconds / dur.inMilliseconds
+                : null,
+          );
+        },
+        onHorizontalDragEnd: (d) {
+          if (_locked) return;
+          if (_dragTotalDx.abs() > 12) _player.seek(_seekTarget);
+        },
         onDoubleTapDown: (d) {
           if (_locked) return;
           final w = MediaQuery.of(context).size.width;
@@ -3188,6 +3292,39 @@ class _PlayerPageState extends State<PlayerPage> {
                     fit: fit,
                     controls: (_) => const SizedBox.shrink(),
                   ),
+            if (_hud.isNotEmpty)
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(_hudIcon, size: 26),
+                      const SizedBox(height: 6),
+                      Text(_hud, style: const TextStyle(fontSize: 13)),
+                      if (_hudValue != null) ...[
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: 130,
+                          child: LinearProgressIndicator(
+                            value: _hudValue!.clamp(0.0, 1.0),
+                            minHeight: 3,
+                            color: const Color(0xFF2F7CF6),
+                            backgroundColor: Colors.white24,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             // 缓冲指示 + 网速
             StreamBuilder<bool>(
               stream: _player.stream.buffering,
@@ -3256,32 +3393,33 @@ class _PlayerPageState extends State<PlayerPage> {
                         icon: const Icon(Icons.arrow_back_ios_new, size: 20),
                         onPressed: () => Navigator.pop(context),
                       ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if (_epName.isNotEmpty)
-                              Text(
-                                _epName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.white70,
-                                ),
-                              ),
-                          ],
-                        ),
+                      const Spacer(),
+                      _iconBtn(
+                        Icons.photo_camera_outlined,
+                        '截图',
+                        _screenshot,
                       ),
+                      const SizedBox(width: 6),
+                      _iconBtn(Icons.refresh, '刷新', () {
+                        _open(
+                          _currentLabel,
+                          _currentUrl,
+                          start: _player.state.position,
+                        );
+                      }),
+                      const SizedBox(width: 6),
+                      _iconBtn(Icons.picture_in_picture_alt, '画中画', () {
+                        _toast('当前 MPV 内核未开放画中画');
+                      }),
+                      const SizedBox(width: 6),
+                      _iconBtn(
+                        Icons.subtitles_outlined,
+                        '字幕',
+                        _showSettings,
+                      ),
+                      const SizedBox(width: 6),
+                      _iconBtn(Icons.settings_outlined, '设置', _showSettings),
+                      const SizedBox(width: 12),
                       Text(
                         '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}'
                         '${_battery != null && _battery! >= 0 ? '  电量 $_battery%' : ''}',
@@ -3292,32 +3430,6 @@ class _PlayerPageState extends State<PlayerPage> {
                       ),
                     ],
                   ),
-                ),
-              ),
-              // 右侧图标列
-              Positioned(
-                right: 12,
-                top: 76,
-                child: Column(
-                  children: [
-                    _iconBtn(Icons.photo_camera_outlined, '截图', _screenshot),
-                    const SizedBox(height: 8),
-                    _iconBtn(Icons.refresh, '刷新', () {
-                      _open(
-                        _currentLabel,
-                        _currentUrl,
-                        start: _player.state.position,
-                      );
-                    }),
-                    const SizedBox(height: 8),
-                    _iconBtn(Icons.picture_in_picture_alt, '画中画', () {
-                      _toast('当前 MPV 内核未开放画中画');
-                    }),
-                    const SizedBox(height: 8),
-                    _iconBtn(Icons.subtitles_outlined, '字幕', _showSettings),
-                    const SizedBox(height: 8),
-                    _iconBtn(Icons.settings_outlined, '设置', _showSettings),
-                  ],
                 ),
               ),
               // 底部区：徽章 + 进度 + 控件
@@ -3338,11 +3450,46 @@ class _PlayerPageState extends State<PlayerPage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (_badges.isNotEmpty)
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          // 左下角片名 + 集名
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  widget.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (_epName.isNotEmpty)
+                                  Text(
+                                    _epName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.white70,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          // 右下角片源徽章
+                          if (_badges.isNotEmpty)
+                            Flexible(
+                              child: Wrap(
+                                alignment: WrapAlignment.end,
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
                             for (final b in _badges)
                               Container(
                                 padding: const EdgeInsets.symmetric(
@@ -3363,8 +3510,11 @@ class _PlayerPageState extends State<PlayerPage> {
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
                       StreamBuilder<Duration>(
                         stream: _player.stream.position,
                         initialData: _player.state.position,
