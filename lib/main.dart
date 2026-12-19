@@ -16,6 +16,76 @@ const String kDefaultSourceUrl =
 const int kNodePort = 9978;
 const String kBase = 'http://127.0.0.1:$kNodePort';
 
+/// 播放地址解析：站源 play 接口的 url 可能是
+/// - 字符串：单个地址
+/// - 数组：[画质名, 地址, 画质名, 地址, ...]（TVBox 画质格式，如夸克/UC 原画）
+/// - 数组：[地址, 地址, ...] 或 [{name/url}, ...]
+/// 返回 (画质名, 地址) 列表，优先原画排前面。
+List<(String, String)> parsePlayUrls(dynamic raw) {
+  final out = <(String, String)>[];
+  bool isUrl(String s) =>
+      s.startsWith('http://') || s.startsWith('https://');
+  void add(String label, String url) {
+    url = url.trim();
+    if (isUrl(url) && !out.any((e) => e.$2 == url)) {
+      out.add((label.trim().isEmpty ? '默认' : label.trim(), url));
+    }
+  }
+
+  if (raw is String) {
+    final s = raw.trim();
+    // 形如 [原画, https://..., 高清, https://...] 的字符串兜底
+    if (s.startsWith('[') && s.contains('http')) {
+      final inner = s.substring(1, s.endsWith(']') ? s.length - 1 : s.length);
+      final parts = inner.split(RegExp(r',\s*(?=https?://)|,\s*(?=[^\s,]+,\s*https?://)'));
+      // 简单切分失败时退回正则提取所有 URL
+      final urls = RegExp(r'https?://[^\s,\]]+').allMatches(s).toList();
+      if (urls.isNotEmpty) {
+        for (final m in urls) {
+          final before = s.substring(0, m.start);
+          final labelMatch =
+              RegExp(r'([^\s,\[\]]+),\s*$').firstMatch(before);
+          add(labelMatch?.group(1) ?? '默认', m.group(0)!);
+        }
+        // parts 仅作占位，避免未使用警告
+        if (parts.isEmpty) return out;
+      }
+    } else {
+      add('默认', s);
+    }
+  } else if (raw is List) {
+    for (var i = 0; i < raw.length; i++) {
+      final item = raw[i];
+      if (item is Map) {
+        add('${item['name'] ?? item['label'] ?? '默认'}',
+            '${item['url'] ?? item['value'] ?? ''}');
+      } else if (item is String && isUrl(item.trim())) {
+        add('默认', item);
+      } else if (item is String &&
+          i + 1 < raw.length &&
+          raw[i + 1] is String &&
+          isUrl((raw[i + 1] as String).trim())) {
+        add(item, raw[i + 1] as String);
+        i++;
+      }
+    }
+  } else if (raw is Map) {
+    add('${raw['name'] ?? '默认'}', '${raw['url'] ?? ''}');
+  }
+  // 原画优先，其余保持原顺序
+  out.sort((a, b) {
+    int rank(String l) => l.contains('原画')
+        ? 0
+        : l.contains('超清') || l.contains('4K')
+            ? 1
+            : l.contains('高清')
+                ? 2
+                : 3;
+    return rank(a.$1).compareTo(rank(b.$1));
+  });
+  return out;
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
@@ -979,13 +1049,20 @@ class _DetailPageState extends State<DetailPage> {
         'id': ep.id,
       });
       if (data is! Map) throw const HttpException('播放接口返回异常');
-      final url = '${data['url'] ?? ''}';
+      final qualities = parsePlayUrls(data['url']);
+      if (qualities.isEmpty) throw const HttpException('未返回播放地址');
+      final url = qualities.first.$2;
       final parse = (data['parse'] as num?)?.toInt() ?? 0;
       final headers = <String, String>{};
-      if (data['header'] is Map) {
-        (data['header'] as Map).forEach((k, v) => headers['$k'] = '$v');
+      dynamic headerRaw = data['header'];
+      if (headerRaw is String && headerRaw.trim().startsWith('{')) {
+        try {
+          headerRaw = jsonDecode(headerRaw);
+        } catch (_) {}
       }
-      if (url.isEmpty) throw const HttpException('未返回播放地址');
+      if (headerRaw is Map) {
+        headerRaw.forEach((k, v) => headers['$k'] = '$v');
+      }
       await appState.addHistory({
         'siteKey': widget.site.key,
         'siteName': widget.site.name,
@@ -1014,6 +1091,7 @@ class _DetailPageState extends State<DetailPage> {
               title: '$_name ${ep.name}',
               url: url,
               headers: headers,
+              qualities: qualities,
             ),
           ),
         );
@@ -1410,11 +1488,13 @@ class PlayerPage extends StatefulWidget {
   final String title;
   final String url;
   final Map<String, String> headers;
+  final List<(String, String)> qualities;
   const PlayerPage({
     super.key,
     required this.title,
     required this.url,
     required this.headers,
+    this.qualities = const [],
   });
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -1424,6 +1504,22 @@ class _PlayerPageState extends State<PlayerPage> {
   late final Player _player;
   late final VideoController _controller;
   String _error = '';
+  late String _currentUrl;
+  late String _currentLabel;
+
+  void _open(String label, String url) {
+    setState(() {
+      _currentLabel = label;
+      _currentUrl = url;
+      _error = '';
+    });
+    final headers = <String, String>{
+      'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+      ...widget.headers,
+    };
+    _player.open(Media(url, httpHeaders: headers));
+  }
 
   @override
   void initState() {
@@ -1438,12 +1534,11 @@ class _PlayerPageState extends State<PlayerPage> {
     _player.stream.error.listen((e) {
       if (mounted) setState(() => _error = e);
     });
-    final headers = <String, String>{
-      'User-Agent':
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
-      ...widget.headers,
-    };
-    _player.open(Media(widget.url, httpHeaders: headers));
+    _currentUrl = widget.url;
+    _currentLabel = widget.qualities.isNotEmpty
+        ? widget.qualities.first.$1
+        : '默认';
+    _open(_currentLabel, _currentUrl);
   }
 
   @override
@@ -1466,6 +1561,21 @@ class _PlayerPageState extends State<PlayerPage> {
             aspectRatio: 16 / 9,
             child: Video(controller: _controller),
           ),
+          if (widget.qualities.length > 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final q in widget.qualities)
+                    ChoiceChip(
+                      label: Text(q.$1),
+                      selected: q.$2 == _currentUrl,
+                      onSelected: (_) => _open(q.$1, q.$2),
+                    ),
+                ],
+              ),
+            ),
           if (_error.isNotEmpty)
             Padding(
               padding: const EdgeInsets.all(14),
@@ -1478,7 +1588,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                   const SizedBox(height: 8),
                   SelectableText(
-                    widget.url,
+                    _currentUrl,
                     style: const TextStyle(fontSize: 11, color: Colors.grey),
                   ),
                   const SizedBox(height: 10),
@@ -1486,7 +1596,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     onPressed: () => Navigator.of(context).pushReplacement(
                       MaterialPageRoute(
                         builder: (_) =>
-                            WebPage(title: widget.title, url: widget.url),
+                            WebPage(title: widget.title, url: _currentUrl),
                       ),
                     ),
                     child: const Text('用 WebView 打开'),
