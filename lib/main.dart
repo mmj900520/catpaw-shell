@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_hdr/media_kit_hdr.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,8 +25,7 @@ const String kBase = 'http://127.0.0.1:$kNodePort';
 /// 返回 (画质名, 地址) 列表，优先原画排前面。
 List<(String, String)> parsePlayUrls(dynamic raw) {
   final out = <(String, String)>[];
-  bool isUrl(String s) =>
-      s.startsWith('http://') || s.startsWith('https://');
+  bool isUrl(String s) => s.startsWith('http://') || s.startsWith('https://');
   void add(String label, String url) {
     url = url.trim();
     if (isUrl(url) && !out.any((e) => e.$2 == url)) {
@@ -37,14 +38,15 @@ List<(String, String)> parsePlayUrls(dynamic raw) {
     // 形如 [原画, https://..., 高清, https://...] 的字符串兜底
     if (s.startsWith('[') && s.contains('http')) {
       final inner = s.substring(1, s.endsWith(']') ? s.length - 1 : s.length);
-      final parts = inner.split(RegExp(r',\s*(?=https?://)|,\s*(?=[^\s,]+,\s*https?://)'));
+      final parts = inner.split(
+        RegExp(r',\s*(?=https?://)|,\s*(?=[^\s,]+,\s*https?://)'),
+      );
       // 简单切分失败时退回正则提取所有 URL
       final urls = RegExp(r'https?://[^\s,\]]+').allMatches(s).toList();
       if (urls.isNotEmpty) {
         for (final m in urls) {
           final before = s.substring(0, m.start);
-          final labelMatch =
-              RegExp(r'([^\s,\[\]]+),\s*$').firstMatch(before);
+          final labelMatch = RegExp(r'([^\s,\[\]]+),\s*$').firstMatch(before);
           add(labelMatch?.group(1) ?? '默认', m.group(0)!);
         }
         // parts 仅作占位，避免未使用警告
@@ -57,8 +59,10 @@ List<(String, String)> parsePlayUrls(dynamic raw) {
     for (var i = 0; i < raw.length; i++) {
       final item = raw[i];
       if (item is Map) {
-        add('${item['name'] ?? item['label'] ?? '默认'}',
-            '${item['url'] ?? item['value'] ?? ''}');
+        add(
+          '${item['name'] ?? item['label'] ?? '默认'}',
+          '${item['url'] ?? item['value'] ?? ''}',
+        );
       } else if (item is String && isUrl(item.trim())) {
         add('默认', item);
       } else if (item is String &&
@@ -77,10 +81,10 @@ List<(String, String)> parsePlayUrls(dynamic raw) {
     int rank(String l) => l.contains('原画')
         ? 0
         : l.contains('超清') || l.contains('4K')
-            ? 1
-            : l.contains('高清')
-                ? 2
-                : 3;
+        ? 1
+        : l.contains('高清')
+        ? 2
+        : 3;
     return rank(a.$1).compareTo(rank(b.$1));
   });
   return out;
@@ -100,10 +104,17 @@ class ShellApp extends StatelessWidget {
       title: 'CatPaw 壳',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0E0E12),
+        scaffoldBackgroundColor: Colors.black,
         colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF4FC3F7),
-          surface: Color(0xFF17171E),
+          primary: Color(0xFF2F7CF6),
+          surface: Color(0xFF1A1A1E),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.black,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          centerTitle: true,
+          titleTextStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
       home: const ShellPage(),
@@ -407,21 +418,73 @@ class _ShellPageState extends State<ShellPage> {
       ),
       const SettingsTab(),
     ];
+    const icons = [
+      Icons.home,
+      Icons.movie_creation_outlined,
+      Icons.calendar_month_outlined,
+      Icons.smart_display_outlined,
+      Icons.live_tv_outlined,
+      Icons.settings_outlined,
+    ];
     return Scaffold(
-      body: IndexedStack(index: _tab, children: pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home), label: '首页'),
-          NavigationDestination(icon: Icon(Icons.movie), label: 'TMDB'),
-          NavigationDestination(
-            icon: Icon(Icons.calendar_month),
-            label: '追剧日历',
+      extendBody: true,
+      body: Stack(
+        children: [
+          IndexedStack(index: _tab, children: pages),
+          Positioned(
+            left: 18,
+            right: 18,
+            bottom: 14,
+            child: SafeArea(
+              top: false,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(30),
+                child: BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                  child: Container(
+                    height: 58,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF2A2A2E).withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(30),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < icons.length; i++)
+                          Expanded(
+                            child: InkWell(
+                              onTap: () => setState(() => _tab = i),
+                              borderRadius: BorderRadius.circular(30),
+                              child: Container(
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _tab == i
+                                      ? Colors.white.withValues(alpha: 0.16)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(24),
+                                ),
+                                child: Icon(
+                                  icons[i],
+                                  size: 24,
+                                  color: _tab == i
+                                      ? const Color(0xFF5EA2FF)
+                                      : Colors.white70,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
-          NavigationDestination(icon: Icon(Icons.video_library), label: '媒体库'),
-          NavigationDestination(icon: Icon(Icons.live_tv), label: '直播'),
-          NavigationDestination(icon: Icon(Icons.settings), label: '设置'),
         ],
       ),
     );
@@ -441,7 +504,6 @@ class PlaceholderTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -470,7 +532,8 @@ class _HomeTabState extends State<HomeTab> {
   String _status = '';
   String? _classId;
   int _page = 1;
-  String _sort = '默认';
+  String _sort = '人气';
+  String _year = '全部';
   bool _loading = false;
   final _scroll = ScrollController();
 
@@ -621,157 +684,276 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   List<Vod> get _sorted {
-    final list = [..._list];
+    var list = [..._list];
+    if (_year != '全部') list = list.where((v) => v.year == _year).toList();
     if (_sort == '名称') list.sort((a, b) => a.name.compareTo(b.name));
-    if (_sort == '年份') list.sort((a, b) => b.year.compareTo(a.year));
+    if (_sort == '时间') list.sort((a, b) => b.year.compareTo(a.year));
     return list;
+  }
+
+  List<String> get _years {
+    final ys =
+        _list.map((v) => v.year).where((y) => y.length == 4).toSet().toList()
+          ..sort((a, b) => b.compareTo(a));
+    return ['全部', ...ys.take(12)];
+  }
+
+  Widget _pill(String label, bool selected, VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xFF1D4ED8) : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              color: selected ? Colors.white : Colors.white60,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final sites = appState.sites;
+    final site = _site != null && sites.contains(_site)
+        ? _site
+        : (sites.isEmpty ? null : sites.first);
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 12,
-        title: sites.isEmpty
-            ? Text(appState.status, style: const TextStyle(fontSize: 15))
-            : DropdownButtonHideUnderline(
-                child: DropdownButton<Site>(
-                  value: _site != null && sites.contains(_site)
-                      ? _site
-                      : sites.first,
-                  isExpanded: true,
-                  dropdownColor: const Color(0xFF1C1C24),
-                  items: [
-                    for (final s in sites)
-                      DropdownMenuItem(
-                        value: s,
-                        child: Text(
-                          s.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 16),
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 顶栏：站源胶囊（左）+ 搜索圆钮（右），对齐 UZN
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+              child: Row(
+                children: [
+                  if (site == null)
+                    Expanded(
+                      child: Text(
+                        appState.status,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    )
+                  else
+                    PopupMenuButton<Site>(
+                      color: const Color(0xFF1C1C22),
+                      offset: const Offset(0, 38),
+                      onSelected: _selectSite,
+                      itemBuilder: (_) => [
+                        for (final st in sites)
+                          PopupMenuItem(
+                            value: st,
+                            child: Text(
+                              st.name,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: st == site
+                                    ? const Color(0xFF5EA2FF)
+                                    : Colors.white,
+                              ),
+                            ),
+                          ),
+                      ],
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF232328),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.play_circle_fill,
+                              size: 15,
+                              color: Color(0xFF2F7CF6),
+                            ),
+                            const SizedBox(width: 6),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 180),
+                              child: Text(
+                                site.name,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 14),
+                              ),
+                            ),
+                            const Icon(
+                              Icons.expand_more,
+                              size: 17,
+                              color: Colors.white54,
+                            ),
+                          ],
                         ),
                       ),
-                  ],
-                  onChanged: (s) {
-                    if (s != null) _selectSite(s);
-                  },
-                ),
-              ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.search),
-            onPressed: _site == null
-                ? null
-                : () async {
-                    final wd = await showSearch<String?>(
-                      context: context,
-                      delegate: _SimpleSearchDelegate(),
-                    );
-                    if (wd != null) _search(wd);
-                  },
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (appState.busy)
-            LinearProgressIndicator(
-              minHeight: 2,
-              backgroundColor: Colors.grey.shade900,
-            ),
-          if (_classes.isNotEmpty)
-            SizedBox(
-              height: 42,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                children: [
-                  for (final c in _classes)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8, top: 6),
-                      child: ChoiceChip(
-                        label: Text(c['name']!),
-                        selected: _classId == c['id'],
-                        onSelected: (_) => _category(c['id']!),
-                      ),
                     ),
+                  const Spacer(),
+                  InkWell(
+                    onTap: site == null
+                        ? null
+                        : () async {
+                            final wd = await showSearch<String?>(
+                              context: context,
+                              delegate: _SimpleSearchDelegate(),
+                            );
+                            if (wd != null) _search(wd);
+                          },
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF232328),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.search, size: 19),
+                    ),
+                  ),
                 ],
               ),
             ),
-          // 筛选行：类型/地区/年份占位 + 排序
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              children: [
-                for (final f in ['全部类型', '全部地区', '全部年份'])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8, top: 4),
-                    child: Chip(
-                      label: Text(f, style: const TextStyle(fontSize: 12)),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                for (final s in ['默认', '名称', '年份'])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8, top: 4),
-                    child: ChoiceChip(
-                      label: Text(s, style: const TextStyle(fontSize: 12)),
-                      selected: _sort == s,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => setState(() => _sort = s),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (_status.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-              child: Align(
-                alignment: Alignment.centerLeft,
+            if (appState.busy)
+              const LinearProgressIndicator(
+                minHeight: 2,
+                backgroundColor: Colors.transparent,
+              ),
+            // 分类文字页签：选中蓝色+下划线
+            if (_classes.isNotEmpty)
+              SizedBox(
+                height: 38,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    for (final c in _classes)
+                      InkWell(
+                        onTap: () => _category(c['id']!),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            border: Border(
+                              bottom: BorderSide(
+                                color: _classId == c['id']
+                                    ? const Color(0xFF2F7CF6)
+                                    : Colors.transparent,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          child: Text(
+                            c['name']!,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: _classId == c['id']
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
+                              color: _classId == c['id']
+                                  ? const Color(0xFF5EA2FF)
+                                  : Colors.white70,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            // 筛选行：年份 / 排序，紧凑小药丸
+            if (_list.isNotEmpty) ...[
+              SizedBox(
+                height: 32,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    for (final y in _years)
+                      _pill(y, _year == y, () => setState(() => _year = y)),
+                  ],
+                ),
+              ),
+              SizedBox(
+                height: 32,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    for (final t in ['时间', '人气', '名称'])
+                      _pill(t, _sort == t, () => setState(() => _sort = t)),
+                    if (_status.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6, top: 5),
+                        child: Text(
+                          _status,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ] else if (_status.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
                 child: Text(
                   _status,
                   style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
               ),
-            ),
-          Expanded(
-            child: _list.isEmpty
-                ? Center(
-                    child: Text(
-                      _loading ? '加载中…' : appState.status,
-                      style: const TextStyle(color: Colors.grey),
-                    ),
-                  )
-                : GridView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.all(10),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          childAspectRatio: 0.52,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 12,
-                        ),
-                    itemCount: _sorted.length,
-                    itemBuilder: (_, i) => PosterCard(
-                      vod: _sorted[i],
-                      onTap: () {
-                        if (_site == null) return;
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                DetailPage(site: _site!, vod: _sorted[i]),
+            Expanded(
+              child: _list.isEmpty
+                  ? Center(
+                      child: Text(
+                        _loading ? '加载中…' : appState.status,
+                        style: const TextStyle(color: Colors.grey),
+                      ),
+                    )
+                  : GridView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 110),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            childAspectRatio: 0.55,
+                            crossAxisSpacing: 8,
+                            mainAxisSpacing: 14,
                           ),
-                        );
-                      },
+                      itemCount: _sorted.length,
+                      itemBuilder: (_, i) => PosterCard(
+                        vod: _sorted[i],
+                        onTap: () {
+                          if (_site == null) return;
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  DetailPage(site: _site!, vod: _sorted[i]),
+                            ),
+                          );
+                        },
+                      ),
                     ),
-                  ),
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -816,7 +998,7 @@ class PosterCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -825,7 +1007,7 @@ class PosterCard extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                   child: vod.pic.isEmpty
                       ? Container(
                           color: Colors.grey.shade800,
@@ -844,66 +1026,58 @@ class PosterCard extends StatelessWidget {
                           ),
                         ),
                 ),
-                if (_quality.isNotEmpty)
-                  Positioned(
-                    top: 6,
-                    left: 6,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [Colors.black87, Colors.transparent],
                       ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        _quality,
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: Colors.amber,
-                        ),
+                      borderRadius: BorderRadius.vertical(
+                        bottom: Radius.circular(8),
                       ),
                     ),
-                  ),
-                if (vod.remarks.isNotEmpty)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 3,
-                      ),
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [Colors.black87, Colors.transparent],
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            vod.remarks,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10.5),
+                          ),
                         ),
-                        borderRadius: BorderRadius.vertical(
-                          bottom: Radius.circular(10),
-                        ),
-                      ),
-                      child: Text(
-                        vod.remarks,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11),
-                      ),
+                        if (_quality.isNotEmpty)
+                          Text(
+                            _quality,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: Colors.amber,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 5),
-          Text(vod.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          if (vod.year.isNotEmpty)
-            Text(
-              vod.year,
-              style: const TextStyle(fontSize: 11, color: Colors.grey),
-            ),
+          Text(
+            vod.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13),
+          ),
         ],
       ),
     );
@@ -1173,7 +1347,7 @@ class _DetailPageState extends State<DetailPage> {
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: 300,
+            expandedHeight: 470,
             pinned: true,
             actions: [
               IconButton(
@@ -1209,28 +1383,29 @@ class _DetailPageState extends State<DetailPage> {
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [Colors.black26, Color(0xFF0E0E12)],
-                        stops: [0.4, 1],
+                        colors: [Colors.black26, Colors.black],
+                        stops: [0.45, 1],
                       ),
                     ),
                   ),
                   Positioned(
                     left: 16,
                     right: 16,
-                    bottom: 14,
+                    bottom: 16,
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           _name,
+                          textAlign: TextAlign.center,
                           style: const TextStyle(
-                            fontSize: 26,
+                            fontSize: 28,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
                         Wrap(
                           spacing: 8,
+                          alignment: WrapAlignment.center,
                           children: [
                             if (year.isNotEmpty) _tag(year),
                             if (score.isNotEmpty && score != '0.0')
@@ -1267,26 +1442,52 @@ class _DetailPageState extends State<DetailPage> {
                     children: [
                       Expanded(
                         child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF3A3A40),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                          ),
                           onPressed: _eps.isEmpty
                               ? null
                               : () => _play(_eps.first),
-                          icon: const Icon(Icons.play_arrow),
-                          label: const Text('继续播放'),
+                          icon: const Icon(Icons.play_arrow, size: 19),
+                          label: Text(_eps.isEmpty ? '继续播放' : '继续播放 · 第 1 集'),
                         ),
                       ),
                       const SizedBox(width: 10),
-                      if (_lines.length > 1)
-                        DropdownButton<String>(
-                          value: _flag,
-                          dropdownColor: const Color(0xFF1C1C24),
-                          items: [
+                      if (_lines.isNotEmpty)
+                        PopupMenuButton<String>(
+                          color: const Color(0xFF1C1C22),
+                          initialValue: _flag,
+                          onSelected: (v) => setState(() => _flag = v),
+                          itemBuilder: (_) => [
                             for (final f in _lines.keys)
-                              DropdownMenuItem(value: f, child: Text(f)),
+                              PopupMenuItem(value: f, child: Text(f)),
                           ],
-                          onChanged: (v) => setState(() => _flag = v ?? _flag),
-                        )
-                      else if (_flag.isNotEmpty)
-                        Chip(label: Text(_flag)),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF232328),
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '$_flag (${_eps.length})',
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                                const Icon(Icons.expand_more, size: 16),
+                              ],
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                   if (_eps.isNotEmpty) ...[
@@ -1309,7 +1510,7 @@ class _DetailPageState extends State<DetailPage> {
                     ),
                     const SizedBox(height: 8),
                     SizedBox(
-                      height: 118,
+                      height: 132,
                       child: ListView.builder(
                         scrollDirection: Axis.horizontal,
                         itemCount: _eps.length,
@@ -1318,7 +1519,7 @@ class _DetailPageState extends State<DetailPage> {
                           return InkWell(
                             onTap: () => _play(ep),
                             child: Container(
-                              width: 150,
+                              width: 168,
                               margin: const EdgeInsets.only(right: 10),
                               decoration: BoxDecoration(
                                 color: const Color(0xFF1C1C24),
@@ -1333,17 +1534,17 @@ class _DetailPageState extends State<DetailPage> {
                                     ),
                                     child: _backdrop.isEmpty
                                         ? Container(
-                                            height: 64,
+                                            height: 94,
                                             color: Colors.grey.shade800,
                                           )
                                         : Image.network(
                                             _backdrop,
-                                            height: 64,
-                                            width: 150,
+                                            height: 94,
+                                            width: 168,
                                             fit: BoxFit.cover,
                                             errorBuilder: (_, _, _) =>
                                                 Container(
-                                                  height: 64,
+                                                  height: 94,
                                                   color: Colors.grey.shade800,
                                                 ),
                                           ),
@@ -1463,7 +1664,7 @@ class _DetailPageState extends State<DetailPage> {
                     const SizedBox(height: 6),
                     Text(actors, style: const TextStyle(color: Colors.grey)),
                   ],
-                  const SizedBox(height: 30),
+                  const SizedBox(height: 40),
                 ],
               ),
             ),
@@ -1503,6 +1704,9 @@ class PlayerPage extends StatefulWidget {
 class _PlayerPageState extends State<PlayerPage> {
   late final Player _player;
   late final VideoController _controller;
+  late final HdrVideoController _hdrController;
+  bool _useHdr = false;
+  bool _hdrDecided = false;
   String _error = '';
   late String _currentUrl;
   late String _currentLabel;
@@ -1514,11 +1718,48 @@ class _PlayerPageState extends State<PlayerPage> {
       _error = '';
     });
     final headers = <String, String>{
-      'User-Agent':
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
       ...widget.headers,
     };
     _player.open(Media(url, httpHeaders: headers));
+  }
+
+  Future<void> _initHdr() async {
+    final eligibility = await hdrSurfaceEligibility();
+    if (!mounted) return;
+    if (!eligibility.eligible) {
+      setState(() => _hdrDecided = true);
+      return;
+    }
+    // HdrVideo 先挂载，attach 等平台视图就绪
+    setState(() => _useHdr = true);
+    final attach = await _hdrController.attach();
+    if (!mounted) return;
+    if (attach != HdrAttachResult.attached) {
+      await _hdrController.detach();
+      if (mounted) {
+        setState(() {
+          _useHdr = false;
+          _hdrDecided = true;
+        });
+      }
+      return;
+    }
+    _open(_currentLabel, _currentUrl);
+    final start = await _hdrController.awaitVideoOutput();
+    if (!mounted) return;
+    if (start != HdrOutputStart.started) {
+      await _hdrController.detach();
+      if (mounted) {
+        setState(() {
+          _useHdr = false;
+          _hdrDecided = true;
+        });
+        _open(_currentLabel, _currentUrl);
+      }
+      return;
+    }
+    setState(() => _hdrDecided = true);
   }
 
   @override
@@ -1531,6 +1772,7 @@ class _PlayerPageState extends State<PlayerPage> {
       ),
     );
     _controller = VideoController(_player);
+    _hdrController = HdrVideoController(_player);
     _player.stream.error.listen((e) {
       if (mounted) setState(() => _error = e);
     });
@@ -1538,12 +1780,14 @@ class _PlayerPageState extends State<PlayerPage> {
     _currentLabel = widget.qualities.isNotEmpty
         ? widget.qualities.first.$1
         : '默认';
-    _open(_currentLabel, _currentUrl);
+    _initHdr().then((_) {
+      if (mounted && !_useHdr) _open(_currentLabel, _currentUrl);
+    });
   }
 
   @override
   void dispose() {
-    _player.dispose();
+    _hdrController.detach().whenComplete(() => _player.dispose());
     super.dispose();
   }
 
@@ -1559,8 +1803,21 @@ class _PlayerPageState extends State<PlayerPage> {
         children: [
           AspectRatio(
             aspectRatio: 16 / 9,
-            child: Video(controller: _controller),
+            child: _useHdr
+                ? HdrVideo(controller: _hdrController)
+                : Video(controller: _controller),
           ),
+          if (_hdrDecided)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _useHdr ? 'MPV 0.42 · HDR 输出' : 'MPV 0.42 · 标准输出',
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ),
+            ),
           if (widget.qualities.length > 1)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
@@ -1723,16 +1980,14 @@ class _TmdbTabState extends State<TmdbTab> {
   String _title(Map<String, dynamic> m) => '${m['title'] ?? m['name'] ?? ''}';
 
   void _openTmdb(Map<String, dynamic> m) {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => TmdbDetailPage(item: m)));
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => TmdbDetailPage(item: m)));
   }
 
   @override
   Widget build(BuildContext context) {
     if (appState.tmdbKey.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: const Text('TMDB')),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(28),
@@ -1754,12 +2009,6 @@ class _TmdbTabState extends State<TmdbTab> {
     }
     final carousel = _items.take(5).toList();
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('TMDB'),
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
-        ],
-      ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -1800,7 +2049,7 @@ class _TmdbTabState extends State<TmdbTab> {
               ),
             if (carousel.isNotEmpty)
               SizedBox(
-                height: 210,
+                height: 430,
                 child: PageView.builder(
                   controller: _pageCtrl,
                   itemCount: carousel.length,
@@ -1811,9 +2060,8 @@ class _TmdbTabState extends State<TmdbTab> {
                     return InkWell(
                       onTap: () => _openTmdb(m),
                       child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 5),
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.zero,
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
@@ -1879,12 +2127,12 @@ class _TmdbTabState extends State<TmdbTab> {
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 3,
-                childAspectRatio: 0.52,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 12,
+                childAspectRatio: 0.55,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 14,
               ),
               itemCount: _items.length,
               itemBuilder: (_, i) {
@@ -2036,12 +2284,12 @@ class _SiteSearchPageState extends State<SiteSearchPage> {
       body: _list.isEmpty
           ? Center(child: Text(_status))
           : GridView.builder(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 3,
-                childAspectRatio: 0.52,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 12,
+                childAspectRatio: 0.55,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 14,
               ),
               itemCount: _list.length,
               itemBuilder: (_, i) => PosterCard(
@@ -2066,6 +2314,8 @@ class LibraryTab extends StatefulWidget {
 }
 
 class _LibraryTabState extends State<LibraryTab> {
+  int _tab = 0; // 0 历史 1 收藏 2 下载
+
   @override
   void initState() {
     super.initState();
@@ -2082,79 +2332,205 @@ class _LibraryTabState extends State<LibraryTab> {
     if (mounted) setState(() {});
   }
 
-  Widget _section(String title, List<Map<String, dynamic>> items) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 16, 14, 8),
-          child: Text(
-            title,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-          ),
+  void _open(Map<String, dynamic> it) {
+    final site = appState.sites
+        .where((x) => x.key == it['siteKey'])
+        .firstOrNull;
+    if (site == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DetailPage(
+          site: site,
+          vod: Vod('${it['vodId']}', '${it['name']}', '${it['pic']}', ''),
         ),
-        if (items.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 14),
-            child: Text('暂无', style: TextStyle(color: Colors.grey)),
-          )
-        else
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(10),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              childAspectRatio: 0.52,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 12,
-            ),
-            itemCount: items.length,
-            itemBuilder: (_, i) {
-              final it = items[i];
-              return PosterCard(
-                vod: Vod(
-                  '${it['vodId']}',
-                  '${it['name']}',
-                  '${it['pic']}',
-                  '${it['epName'] ?? it['siteName'] ?? ''}',
-                ),
-                onTap: () {
-                  final site = appState.sites
-                      .where((s) => s.key == it['siteKey'])
-                      .firstOrNull;
-                  if (site == null) return;
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => DetailPage(
-                        site: site,
-                        vod: Vod(
-                          '${it['vodId']}',
-                          '${it['name']}',
-                          '${it['pic']}',
-                          '',
-                        ),
+      ),
+    );
+  }
+
+  Widget _historyRow(Map<String, dynamic> it) {
+    return InkWell(
+      onTap: () => _open(it),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A1A1E),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: '${it['pic']}'.isEmpty
+                  ? Container(
+                      width: 54,
+                      height: 76,
+                      color: Colors.grey.shade800,
+                      child: const Icon(Icons.movie),
+                    )
+                  : Image.network(
+                      '${it['pic']}',
+                      width: 54,
+                      height: 76,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Container(
+                        width: 54,
+                        height: 76,
+                        color: Colors.grey.shade800,
                       ),
                     ),
-                  );
-                },
-              );
-            },
-          ),
-      ],
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${it['name']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${it['epName'] ?? ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: ((it['progress'] as num?)?.toDouble() ?? 0).clamp(
+                        0,
+                        1,
+                      ),
+                      minHeight: 3,
+                      backgroundColor: Colors.white12,
+                      color: const Color(0xFF2F7CF6),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${it['siteName'] ?? ''}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF5EA2FF),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    const tabs = ['播放历史', '我的收藏', '下载'];
     return Scaffold(
-      appBar: AppBar(title: const Text('媒体库')),
-      body: ListView(
-        children: [
-          _section('继续观看', appState.history),
-          _section('我的收藏', appState.favorites),
-          const SizedBox(height: 24),
-        ],
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+              child: Row(
+                children: [
+                  for (var i = 0; i < tabs.length; i++)
+                    InkWell(
+                      onTap: () => setState(() => _tab = i),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 22),
+                        padding: const EdgeInsets.only(bottom: 6),
+                        decoration: BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(
+                              color: _tab == i
+                                  ? const Color(0xFF2F7CF6)
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          tabs[i],
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: _tab == i
+                                ? FontWeight.w600
+                                : FontWeight.normal,
+                            color: _tab == i
+                                ? const Color(0xFF5EA2FF)
+                                : Colors.white70,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _tab == 2
+                  ? const Center(
+                      child: Text(
+                        '下载功能第二阶段',
+                        style: TextStyle(color: Colors.grey),
+                      ),
+                    )
+                  : _tab == 0
+                  ? appState.history.isEmpty
+                        ? const Center(
+                            child: Text(
+                              '暂无播放历史',
+                              style: TextStyle(color: Colors.grey),
+                            ),
+                          )
+                        : ListView(
+                            padding: const EdgeInsets.only(top: 4, bottom: 110),
+                            children: [
+                              for (final it in appState.history)
+                                _historyRow(it),
+                            ],
+                          )
+                  : appState.favorites.isEmpty
+                  ? const Center(
+                      child: Text('暂无收藏', style: TextStyle(color: Colors.grey)),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            childAspectRatio: 0.55,
+                            crossAxisSpacing: 8,
+                            mainAxisSpacing: 14,
+                          ),
+                      itemCount: appState.favorites.length,
+                      itemBuilder: (_, i) {
+                        final it = appState.favorites[i];
+                        return PosterCard(
+                          vod: Vod(
+                            '${it['vodId']}',
+                            '${it['name']}',
+                            '${it['pic']}',
+                            '${it['siteName'] ?? ''}',
+                          ),
+                          onTap: () => _open(it),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2197,124 +2573,187 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
+  Widget _card(List<Widget> children) => Container(
+    margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+    decoration: BoxDecoration(
+      color: const Color(0xFF1A1A1E),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(children: children),
+  );
+
+  Widget _row(IconData icon, String title, String sub, VoidCallback? onTap) {
+    return ListTile(
+      leading: Icon(icon, color: const Color(0xFF5EA2FF), size: 21),
+      title: Text(title, style: const TextStyle(fontSize: 15)),
+      subtitle: Text(
+        sub,
+        style: const TextStyle(fontSize: 12, color: Colors.grey),
+      ),
+      trailing: const Icon(Icons.chevron_right, color: Colors.white38),
+      onTap: onTap,
+    );
+  }
+
+  Widget _groupLabel(String t) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: Text(t, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text(appState.status, style: const TextStyle(color: Colors.grey)),
-          const SizedBox(height: 16),
-          const Text(
-            '订阅管理',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _urlCtrl,
-            decoration: const InputDecoration(
-              labelText: '源地址（index.js.md5）',
-              border: OutlineInputBorder(),
-              isDense: true,
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.only(top: 8, bottom: 110),
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 2),
+              child: Text(
+                '设置',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          FilledButton(
-            onPressed: appState.busy
-                ? null
-                : () {
-                    appState.sourceUrl = _urlCtrl.text.trim();
-                    appState.loadSource();
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+              child: Text(
+                appState.status,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ),
+            _groupLabel('数据'),
+            _card([
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: TextField(
+                  controller: _urlCtrl,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: '订阅管理 · 源地址（index.js.md5）',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: FilledButton(
+                  onPressed: appState.busy
+                      ? null
+                      : () {
+                          appState.sourceUrl = _urlCtrl.text.trim();
+                          appState.loadSource();
+                        },
+                  child: const Text('重新加载源'),
+                ),
+              ),
+              const Divider(height: 1, indent: 56),
+              _row(
+                Icons.home_outlined,
+                '源包首页',
+                'AI助手 / Cookie备份入口',
+                () => _openWeb(
+                  '首页',
+                  appState.homePageUrl.isEmpty
+                      ? '/homepage'
+                      : appState.homePageUrl,
+                ),
+              ),
+              const Divider(height: 1, indent: 56),
+              _row(
+                Icons.tune,
+                '通用配置',
+                '扫码登录 / 站源管理',
+                () => _openWeb('通用配置', '/website'),
+              ),
+              const Divider(height: 1, indent: 56),
+              _row(
+                Icons.auto_awesome_outlined,
+                'AI助手',
+                '标题净化设置',
+                () => _openWeb('AI助手', '/merged/ai-settings'),
+              ),
+              const Divider(height: 1, indent: 56),
+              _row(
+                Icons.lock_outline,
+                'Cookie备份',
+                '网盘登录备份 / WebDAV',
+                () => _openWeb('Cookie备份', '/merged/cookie-backup'),
+              ),
+            ]),
+            _groupLabel('TMDB'),
+            _card([
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: TextField(
+                  controller: _tmdbCtrl,
+                  obscureText: true,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'TMDB 配置 · API Key',
+                    hintText: 'themoviedb.org 免费申请',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: FilledButton(
+                  onPressed: () async {
+                    appState.tmdbKey = _tmdbCtrl.text.trim();
+                    await appState.savePref('tmdbKey', appState.tmdbKey);
+                    appState.setStatus(
+                      appState.tmdbKey.isEmpty
+                          ? 'TMDB Key 已清除'
+                          : 'TMDB Key 已保存',
+                    );
                   },
-            child: const Text('重新加载源'),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'TMDB 配置',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _tmdbCtrl,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'TMDB API Key',
-              hintText: 'themoviedb.org 免费申请',
-              border: OutlineInputBorder(),
-              isDense: true,
+                  child: const Text('保存 TMDB Key'),
+                ),
+              ),
+            ]),
+            _groupLabel('偏好'),
+            _card([
+              RadioListTile<String>(
+                title: const Text('播放器 · MPV 0.42（HDR）'),
+                subtitle: const Text('libmpv 新版内核，推荐'),
+                value: 'mpv',
+                groupValue: appState.playerPref,
+                onChanged: (v) async {
+                  appState.playerPref = v!;
+                  await appState.savePref('playerPref', v);
+                  setState(() {});
+                },
+              ),
+              const Divider(height: 1, indent: 56),
+              RadioListTile<String>(
+                title: const Text('播放器 · WebView 嗅探'),
+                value: 'webview',
+                groupValue: appState.playerPref,
+                onChanged: (v) async {
+                  appState.playerPref = v!;
+                  await appState.savePref('playerPref', v);
+                  setState(() {});
+                },
+              ),
+            ]),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                'CatPaw 壳 v0.3 · MPV 0.42',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey, fontSize: 12),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          FilledButton(
-            onPressed: () async {
-              appState.tmdbKey = _tmdbCtrl.text.trim();
-              await appState.savePref('tmdbKey', appState.tmdbKey);
-              appState.setStatus(
-                appState.tmdbKey.isEmpty ? 'TMDB Key 已清除' : 'TMDB Key 已保存',
-              );
-            },
-            child: const Text('保存 TMDB Key'),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            '播放器',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          RadioListTile<String>(
-            title: const Text('MPV（media_kit，推荐）'),
-            value: 'mpv',
-            groupValue: appState.playerPref,
-            onChanged: (v) async {
-              appState.playerPref = v!;
-              await appState.savePref('playerPref', v);
-              setState(() {});
-            },
-          ),
-          RadioListTile<String>(
-            title: const Text('WebView 嗅探'),
-            value: 'webview',
-            groupValue: appState.playerPref,
-            onChanged: (v) async {
-              appState.playerPref = v!;
-              await appState.savePref('playerPref', v);
-              setState(() {});
-            },
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            '源包工具',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          ListTile(
-            leading: const Icon(Icons.home),
-            title: const Text('源包首页'),
-            onTap: () => _openWeb(
-              '首页',
-              appState.homePageUrl.isEmpty ? '/homepage' : appState.homePageUrl,
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.tune),
-            title: const Text('通用配置（扫码登录/站源管理）'),
-            onTap: () => _openWeb('通用配置', '/website'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.auto_awesome),
-            title: const Text('AI助手'),
-            onTap: () => _openWeb('AI助手', '/merged/ai-settings'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.lock),
-            title: const Text('Cookie备份'),
-            onTap: () => _openWeb('Cookie备份', '/merged/cookie-backup'),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'CatPaw 壳 v0.2 · 第一阶段',
-            style: TextStyle(color: Colors.grey, fontSize: 12),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

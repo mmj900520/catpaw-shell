@@ -1,7 +1,7 @@
 name: catpaw_shell
 description: "CatPaw iOS shell spike: Flutter UI + embedded NodeMobile running a CatPaw source bundle."
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.3.0+3
 
 environment:
   sdk: ^3.14.3
@@ -12,7 +12,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
-  media_kit_libs_ios_video: ^1.1.4
+  media_kit_hdr: ^0.1.0
+  media_kit_hdr_libs_ios: ^0.1.0
   webview_flutter: ^4.10.0
   path_provider: ^2.1.5
   crypto: ^3.0.6
@@ -25,3 +26,11 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+dependency_overrides:
+  # media_kit_video 2.0.1 补丁版：识别 media_kit_hdr_libs_ios，否则 Video 回退黑屏
+  media_kit_video:
+    git:
+      url: https://github.com/getmydia/media_kit_hdr
+      path: forks/media_kit_video
+      ref: forks/media_kit_video/2.0.1+2
