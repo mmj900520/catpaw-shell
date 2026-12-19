@@ -388,7 +388,7 @@ class AppState extends ChangeNotifier {
   bool busy = false;
   String homePageUrl = '';
   String sourceUrl = kDefaultSourceUrl;
-  String tmdbKey = '';
+  String tmdbKey = kDefaultTmdbKey;
   TmdbConfig tmdbConfig = TmdbConfig();
   String playerPref = 'mpv'; // mpv | webview
   List<Map<String, dynamic>> history = [];
@@ -463,7 +463,8 @@ class AppState extends ChangeNotifier {
   Future<void> loadPrefs() async {
     final p = await SharedPreferences.getInstance();
     sourceUrl = p.getString('sourceUrl') ?? kDefaultSourceUrl;
-    tmdbKey = p.getString('tmdbKey') ?? '';
+    // 未保存过时用预置公共 Key；用户清空保存后尊重空值。
+    tmdbKey = p.getString('tmdbKey') ?? kDefaultTmdbKey;
     final tc = p.getString('tmdbConfig');
     if (tc != null && tc.isNotEmpty) {
       try {
@@ -3613,6 +3614,11 @@ const List<TmdbCategoryDef> kTmdbCategories = [
 
 const List<String> kTmdbStyles = ['排行榜', '经典海报', '剧照宽卡', '双排信息', '首推聚焦'];
 
+// TMDB 预置（公共 Key 来自落叶分享，多人共用可能限流/失效，可在设置里改自己的）
+const String kDefaultTmdbKey = '009f8b725390d8bfb777e3f32223a217';
+const String kDefaultTmdbApiProxy = 'https://api.tmdb.org/3';
+const String kDefaultTmdbImageProxy = 'https://images.tmdb.org/t/p';
+
 class TmdbConfig {
   bool enabled = true;
   String carouselSource = 'today_hot';
@@ -3622,8 +3628,8 @@ class TmdbConfig {
   String posterStyle = '轮播'; // 固定 | 随机 | 轮播
   double matchWaitSec = 3;
   int maxCache = 200;
-  String apiProxy = '';
-  String imageProxy = '';
+  String apiProxy = kDefaultTmdbApiProxy;
+  String imageProxy = kDefaultTmdbImageProxy;
 
   static List<Map<String, dynamic>> defaultCategories() {
     const on = {
@@ -3685,8 +3691,13 @@ class TmdbConfig {
     c.posterStyle = '${j['posterStyle'] ?? '轮播'}';
     c.matchWaitSec = (j['matchWaitSec'] as num?)?.toDouble() ?? 3;
     c.maxCache = (j['maxCache'] as num?)?.toInt() ?? 200;
-    c.apiProxy = '${j['apiProxy'] ?? ''}';
-    c.imageProxy = '${j['imageProxy'] ?? ''}';
+    // 旧版保存的空值升级为预置代理地址
+    c.apiProxy = '${j['apiProxy'] ?? ''}'.trim().isEmpty
+        ? kDefaultTmdbApiProxy
+        : '${j['apiProxy']}';
+    c.imageProxy = '${j['imageProxy'] ?? ''}'.trim().isEmpty
+        ? kDefaultTmdbImageProxy
+        : '${j['imageProxy']}';
     return c;
   }
 }
@@ -3697,16 +3708,21 @@ class TmdbApi {
   static void clearCache() => _cache.clear();
 
   static String get apiBase {
-    final p = appState.tmdbConfig.apiProxy.trim();
-    if (p.isEmpty) return 'https://api.themoviedb.org/3';
-    return p.endsWith('/') ? p.substring(0, p.length - 1) : p;
+    var p = appState.tmdbConfig.apiProxy.trim();
+    if (p.isEmpty) p = kDefaultTmdbApiProxy;
+    if (p.endsWith('/')) p = p.substring(0, p.length - 1);
+    // 只填域名（如 https://api.tmdb.org）时自动补 /3
+    if (p == 'https://api.tmdb.org' || p == 'https://api.themoviedb.org') {
+      p = '$p/3';
+    }
+    return p;
   }
 
   static String image(String? path, [String size = 'w342']) {
     if (path == null || path.isEmpty) return '';
     final p = appState.tmdbConfig.imageProxy.trim();
     final base = p.isEmpty
-        ? 'https://image.tmdb.org/t/p'
+        ? kDefaultTmdbImageProxy
         : (p.endsWith('/') ? p.substring(0, p.length - 1) : p);
     return '$base/$size$path';
   }
@@ -4319,8 +4335,10 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
       _testing = true;
       _testResult = '测试中…';
     });
+    appState.tmdbKey = _keyCtrl.text.trim();
     cfg.apiProxy = _apiProxyCtrl.text.trim();
     cfg.imageProxy = _imgProxyCtrl.text.trim();
+    await appState.savePref('tmdbKey', appState.tmdbKey);
     await _save();
     final sw = Stopwatch()..start();
     try {
@@ -4580,9 +4598,19 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
                 style: const TextStyle(fontSize: 13),
                 decoration: const InputDecoration(
                   labelText: 'TMDB API Key',
-                  hintText: 'themoviedb.org 免费申请',
+                  hintText: '已预置公共 Key，可改自己的',
                   border: OutlineInputBorder(),
                   isDense: true,
+                ),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '预置公共 Key（落叶分享），多人共用可能限流或失效；不稳定时换自己的 Key。',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
               ),
             ),
@@ -4592,8 +4620,8 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
                 controller: _apiProxyCtrl,
                 style: const TextStyle(fontSize: 13),
                 decoration: const InputDecoration(
-                  labelText: 'API 代理地址（留空直连）',
-                  hintText: 'https://api.themoviedb.org/3',
+                  labelText: 'API 代理地址',
+                  hintText: 'https://api.tmdb.org/3',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -4605,8 +4633,8 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
                 controller: _imgProxyCtrl,
                 style: const TextStyle(fontSize: 13),
                 decoration: const InputDecoration(
-                  labelText: '图片代理地址（留空直连）',
-                  hintText: 'https://image.tmdb.org/t/p',
+                  labelText: '图片代理地址',
+                  hintText: 'https://images.tmdb.org/t/p',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
