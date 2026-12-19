@@ -1,7 +1,7 @@
 name: catpaw_shell
 description: "CatPaw iOS shell spike: Flutter UI + embedded NodeMobile running a CatPaw source bundle."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.14.3
@@ -10,7 +10,9 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
-  video_player: ^2.9.2
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_ios_video: ^1.1.4
   webview_flutter: ^4.10.0
   path_provider: ^2.1.5
   crypto: ^3.0.6
