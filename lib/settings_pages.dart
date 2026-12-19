@@ -276,8 +276,15 @@ class _SettingsTabState extends State<SettingsTab> {
               setRow(
                 Icons.apps_outlined,
                 '源包功能',
-                '通用配置 · AI助手 · Cookie备份',
+                '通用配置 · Cookie备份（随当前订阅包）',
                 () => pushPage(context, const SourceHomePage()),
+              ),
+              setDivider(),
+              setRow(
+                Icons.auto_awesome_outlined,
+                'AI助手',
+                '标题/集名净化 · 随当前订阅包',
+                () => pushPage(context, const AiAssistantPage()),
               ),
               setDivider(),
               setRow(
@@ -765,6 +772,120 @@ class _SourceHomePageState extends State<SourceHomePage> {
                   children: [
                     Text(
                       _error.isEmpty ? '正在打开源包首页…' : _error,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.grey),
+                    ),
+                    if (_error.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: _open, child: const Text('重试')),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+// ============================================================
+// AI助手：原生入口，直达当前订阅包的 /merged/ai-settings。
+// 随当前激活订阅走；当前包没有该功能时明确提示，不打开空白页。
+// ============================================================
+class AiAssistantPage extends StatefulWidget {
+  const AiAssistantPage({super.key});
+  @override
+  State<AiAssistantPage> createState() => _AiAssistantPageState();
+}
+
+class _AiAssistantPageState extends State<AiAssistantPage> {
+  WebViewController? _web;
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _open();
+  }
+
+  Future<void> _open() async {
+    setState(() {
+      _web = null;
+      _error = '';
+    });
+    final ok = await appState.ensureService();
+    if (!mounted) return;
+    if (!ok && appState.sites.isEmpty) {
+      setState(() => _error = '源包服务未就绪，先回首页等站源加载完再进来');
+      return;
+    }
+    // 先探活：当前包没有 AI助手时接口会 404 或返回非设置页内容，
+    // 直接提示，避免打开空白/报错页。
+    try {
+      final bytes = await Http.getBytes(
+        '$kBase/merged/ai-settings',
+        timeout: const Duration(seconds: 10),
+      );
+      final text = utf8.decode(bytes, allowMalformed: true);
+      final looksLikeAi =
+          text.contains('AI助手') ||
+          text.contains('集名净化') ||
+          text.contains('ai-settings');
+      if (!looksLikeAi) {
+        if (mounted) {
+          setState(() => _error = '当前订阅包没有 AI助手功能\n切回小蛋源，或在订阅管理里激活带 AI助手的包');
+        }
+        return;
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = '当前订阅包没有 AI助手功能\n切回小蛋源，或在订阅管理里激活带 AI助手的包');
+      }
+      return;
+    }
+    if (!mounted) return;
+    final url = NodeEngine.normalize('$kBase/merged/ai-settings');
+    final ctrl = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..loadRequest(Uri.parse(url));
+    setState(() => _web = ctrl);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('AI助手'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () {
+              if (_web != null) {
+                _web!.reload();
+              } else {
+                _open();
+              }
+            },
+          ),
+        ],
+      ),
+      body: _web != null
+          ? WebViewWidget(controller: _web!)
+          : Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _error.isEmpty
+                          ? Icons.auto_awesome_outlined
+                          : Icons.info_outline,
+                      size: 40,
+                      color: Colors.grey,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _error.isEmpty ? '正在打开 AI助手…' : _error,
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.grey),
                     ),
