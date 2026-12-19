@@ -447,15 +447,15 @@ String cleanLabel(String t) {
   return t;
 }
 
-class WebPage extends StatefulWidget {
+class WebpagePage extends StatefulWidget {
   final String title;
   final String url;
-  const WebPage({super.key, required this.title, required this.url});
+  const WebpagePage({super.key, required this.title, required this.url});
   @override
-  State<WebPage> createState() => _WebPageState();
+  State<WebpagePage> createState() => _WebpagePageState();
 }
 
-class _WebPageState extends State<WebPage> {
+class _WebpagePageState extends State<WebpagePage> {
   late final WebViewController _web = WebViewController()
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..loadRequest(Uri.parse(NodeEngine.normalize(widget.url)));
@@ -478,7 +478,7 @@ void openWebpage(BuildContext context, Site s, [Vod? v]) {
   Navigator.of(context).push(
     MaterialPageRoute(
       builder: (_) =>
-          WebPage(title: v?.name ?? s.name, url: webpageUrlFor(s, v)),
+          WebpagePage(title: v?.name ?? s.name, url: webpageUrlFor(s, v)),
     ),
   );
 }
