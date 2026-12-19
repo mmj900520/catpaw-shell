@@ -2582,11 +2582,58 @@ class _PushPageState extends State<PushPage> {
   String _status = '';
   bool _busy = false;
   List<Map<String, dynamic>> _recent = [];
+  List<Vod> _hot = [];
+  Site? _douban;
 
   @override
   void initState() {
     super.initState();
     _loadRecent();
+    _loadHot();
+  }
+
+  /// 豆瓣形态：上方热门推荐（包里「荐」豆瓣站），点海报进详情搜盘播放。
+  Future<void> _loadHot() async {
+    for (final site in appState.sites) {
+      if (site.key.contains('douban') || site.name.contains('豆瓣')) {
+        _douban = site;
+        break;
+      }
+    }
+    final d = _douban;
+    if (d == null) return;
+    try {
+      await Http.postJson('${d.apiBase}/init', {});
+    } catch (_) {}
+    try {
+      var home = await Http.postJson('${d.apiBase}/home', {});
+      var list = _parseHot(home);
+      if (list.isEmpty && home is Map && home['class'] is List &&
+          (home['class'] as List).isNotEmpty) {
+        final first = (home['class'] as List).first;
+        if (first is Map) {
+          final data = await Http.postJson('${d.apiBase}/category', {
+            'id': '${first['type_id'] ?? ''}',
+            'page': 1,
+            'filter': false,
+            'extend': {},
+          });
+          list = _parseHot(data);
+        }
+      }
+      if (mounted) setState(() => _hot = list.take(18).toList());
+    } catch (_) {}
+  }
+
+  List<Vod> _parseHot(dynamic data) {
+    if (data is Map && data['list'] is List) {
+      return (data['list'] as List)
+          .whereType<Map>()
+          .map((e) => Vod.fromJson(e.cast<String, dynamic>()))
+          .where((v) => v.id.isNotEmpty)
+          .toList();
+    }
+    return [];
   }
 
   Future<void> _loadRecent() async {
@@ -2741,6 +2788,77 @@ class _PushPageState extends State<PushPage> {
                 style: const TextStyle(color: Colors.orangeAccent),
               ),
             ),
+          if (_hot.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(0, 24, 0, 8),
+              child: Text(
+                '豆瓣热门推荐',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+            ),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 14,
+                crossAxisSpacing: 8,
+                childAspectRatio: 0.58,
+              ),
+              itemCount: _hot.length,
+              itemBuilder: (_, i) {
+                final v = _hot[i];
+                return InkWell(
+                  onTap: () {
+                    if (_douban == null) return;
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            DetailPage(site: _douban!, vod: v),
+                      ),
+                    );
+                  },
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: v.pic.isEmpty
+                              ? Container(color: const Color(0xFF22222A))
+                              : Image.network(
+                                  v.pic,
+                                  fit: BoxFit.cover,
+                                  width: double.infinity,
+                                  errorBuilder: (_, __, ___) => Container(
+                                    color: const Color(0xFF22222A),
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        v.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      if (v.remarks.isNotEmpty)
+                        Text(
+                          v.remarks,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey,
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
           if (_recent.isNotEmpty) ...[
             const Padding(
               padding: EdgeInsets.fromLTRB(0, 24, 0, 8),
