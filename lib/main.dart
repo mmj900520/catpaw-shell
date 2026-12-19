@@ -528,8 +528,9 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
     subscriptions = _decodeList(p.getString('subscriptions'));
-    if (subscriptions.isEmpty) {
-      // 首次打开：预置默认订阅并激活，直接加载。
+    final savedSourceUrl = p.getString('sourceUrl');
+    if (subscriptions.isEmpty && savedSourceUrl == null) {
+      // 真首次打开（无任何订阅数据）：预置默认订阅并激活，直接加载。
       subscriptions = [
         {
           'name': kDefaultSourceName,
@@ -541,29 +542,59 @@ class AppState extends ChangeNotifier {
       sourceUrl = kDefaultSourceUrl;
       await savePref('subscriptions', jsonEncode(subscriptions));
       await savePref('sourceUrl', sourceUrl);
+    } else if (subscriptions.isEmpty) {
+      // 旧版只有单个地址：原样包成一条订阅激活，不改地址。
+      subscriptions = [
+        {
+          'name': savedSourceUrl == kDefaultSourceUrl
+              ? kDefaultSourceName
+              : '我的订阅',
+          'url': savedSourceUrl,
+          'updated': 0,
+          'active': true,
+        },
+      ];
+      await savePref('subscriptions', jsonEncode(subscriptions));
     } else {
-      // 旧版默认订阅改名；保证恰好一条激活且与 sourceUrl 一致。
+      // 已有订阅列表：升级覆盖安装不得覆盖/清空/改名/改激活项。
       var changed = false;
-      for (final sub in subscriptions) {
-        if (sub['url'] == kDefaultSourceUrl && sub['name'] == '我的配置') {
-          sub['name'] = kDefaultSourceName;
+      // 设置重做时自动生成的单条默认订阅，恢复为小蛋源 raw 激活。
+      if (subscriptions.length == 1 &&
+          (subscriptions.first['name'] == '我的配置' ||
+              subscriptions.first['name'] == kDefaultSourceName)) {
+        final only = subscriptions.first;
+        if (only['name'] != kDefaultSourceName ||
+            only['url'] != kDefaultSourceUrl ||
+            only['active'] != true) {
+          only['name'] = kDefaultSourceName;
+          only['url'] = kDefaultSourceUrl;
+          only['active'] = true;
           changed = true;
         }
       }
-      final actives = subscriptions.where((e) => e['active'] == true).toList();
-      if (actives.length != 1) {
+      // 缺默认源时只追加一条（不激活、不动现有顺序和激活项）。
+      if (!subscriptions.any((e) => e['url'] == kDefaultSourceUrl)) {
+        subscriptions.add({
+          'name': kDefaultSourceName,
+          'url': kDefaultSourceUrl,
+          'updated': 0,
+          'active': false,
+        });
+        changed = true;
+      }
+      // 没有激活项时才补激活（优先与已存地址一致的那条）。
+      if (!subscriptions.any((e) => e['active'] == true)) {
         final pick = subscriptions.firstWhere(
           (e) => e['url'] == sourceUrl,
           orElse: () => subscriptions.first,
         );
-        for (final e in subscriptions) {
-          e['active'] = identical(e, pick);
-        }
+        pick['active'] = true;
         changed = true;
       }
+      // 加载地址跟随现有激活项（内存同步，不改写列表本身）。
       final activeUrl =
           '${subscriptions.firstWhere((e) => e['active'] == true)['url']}';
-      if (activeUrl != sourceUrl) {
+      if (activeUrl.isNotEmpty && activeUrl != sourceUrl) {
         sourceUrl = activeUrl;
         await savePref('sourceUrl', sourceUrl);
       }

@@ -2123,7 +2123,7 @@ Future<void> resetApp() async {
   await p.clear();
   appState.cfg = {};
   appState.subscriptions = [
-    {'name': '我的配置', 'url': kDefaultSourceUrl, 'updated': 0, 'active': true},
+    {'name': kDefaultSourceName, 'url': kDefaultSourceUrl, 'updated': 0, 'active': true},
   ];
   appState.liveSources = [];
   appState.mediaServers = [];
