@@ -492,8 +492,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('添加后立即激活切换'),
                   value: activateAfter,
-                  onChanged: (v) =>
-                      setLocal(() => activateAfter = v ?? false),
+                  onChanged: (v) => setLocal(() => activateAfter = v ?? false),
                 ),
               ),
           ],
@@ -570,114 +569,114 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
             GestureDetector(
               onTap: appState.busy ? null : () => _activate(sub),
               child: Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1E),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: sub['active'] == true
-                      ? const Color(0xFF2F7CF6)
-                      : Colors.transparent,
-                  width: 1.4,
-                ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: sub['active'] == true
-                          ? const Color(0xFF2F7CF6)
-                          : const Color(0xFF2A2A2E),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(Icons.rss_feed, size: 20),
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A1A1E),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: sub['active'] == true
+                        ? const Color(0xFF2F7CF6)
+                        : Colors.transparent,
+                    width: 1.4,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${sub['name']}',
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: sub['active'] == true
+                            ? const Color(0xFF2F7CF6)
+                            : const Color(0xFF2A2A2E),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.rss_feed, size: 20),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${sub['name']}',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            '网络地址：${sub['url']}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey,
+                            ),
+                          ),
+                          Text(
+                            fmtTime((sub['updated'] as num? ?? 0).toInt()),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (sub['active'] == true)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 2),
+                        child: Text(
+                          appState.busy ? '更新中' : '已激活',
                           style: const TextStyle(
-                            fontSize: 15,
+                            fontSize: 13,
+                            color: Color(0xFF2F7CF6),
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        Text(
-                          '网络地址：${sub['url']}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.grey,
-                          ),
-                        ),
-                        Text(
-                          fmtTime((sub['updated'] as num? ?? 0).toInt()),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (sub['active'] == true)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 2),
-                      child: Text(
-                        appState.busy ? '更新中' : '已激活',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF2F7CF6),
-                          fontWeight: FontWeight.w600,
-                        ),
                       ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 20),
+                      onPressed: () => _addOrEdit(sub),
                     ),
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined, size: 20),
-                    onPressed: () => _addOrEdit(sub),
-                  ),
-                  IconButton(
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 20,
-                      color: Colors.redAccent,
+                    IconButton(
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 20,
+                        color: Colors.redAccent,
+                      ),
+                      onPressed: () async {
+                        if (sub['active'] == true) {
+                          toast(context, '当前激活的订阅不能删，先激活别的');
+                          return;
+                        }
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('删除订阅'),
+                            content: Text('确定删除「${sub['name']}」？'),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('取消'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('删除'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok != true) return;
+                        appState.subscriptions.remove(sub);
+                        await _save();
+                        setState(() {});
+                      },
                     ),
-                    onPressed: () async {
-                      if (sub['active'] == true) {
-                        toast(context, '当前激活的订阅不能删，先激活别的');
-                        return;
-                      }
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('删除订阅'),
-                          content: Text('确定删除「${sub['name']}」？'),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text('取消'),
-                            ),
-                            FilledButton(
-                              onPressed: () => Navigator.pop(ctx, true),
-                              child: const Text('删除'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (ok != true) return;
-                      appState.subscriptions.remove(sub);
-                      await _save();
-                      setState(() {});
-                    },
-                  ),
-                ],
-              ),
+                  ],
+                ),
               ),
             ),
           Padding(
@@ -771,10 +770,7 @@ class _SourceHomePageState extends State<SourceHomePage> {
                     ),
                     if (_error.isNotEmpty) ...[
                       const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: _open,
-                        child: const Text('重试'),
-                      ),
+                      FilledButton(onPressed: _open, child: const Text('重试')),
                     ],
                   ],
                 ),
@@ -2258,7 +2254,12 @@ Future<void> resetApp() async {
   await p.clear();
   appState.cfg = {};
   appState.subscriptions = [
-    {'name': kDefaultSourceName, 'url': kDefaultSourceUrl, 'updated': 0, 'active': true},
+    {
+      'name': kDefaultSourceName,
+      'url': kDefaultSourceUrl,
+      'updated': 0,
+      'active': true,
+    },
   ];
   appState.liveSources = [];
   appState.mediaServers = [];

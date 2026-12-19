@@ -571,8 +571,7 @@ class AppState extends ChangeNotifier {
       var changed = false;
       // 设置重做时自动生成的单条默认订阅，恢复为小蛋源 raw 激活。
       // 用户自己改过名称/地址的不动（升级不覆盖已有数据）。
-      if (subscriptions.length == 1 &&
-          subscriptions.first['name'] == '我的配置') {
+      if (subscriptions.length == 1 && subscriptions.first['name'] == '我的配置') {
         final only = subscriptions.first;
         if (only['name'] != kDefaultSourceName ||
             only['url'] != kDefaultSourceUrl ||
@@ -1913,7 +1912,6 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
-
   void _toast(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -2129,8 +2127,7 @@ class _DetailPageState extends State<DetailPage> {
                           itemCount: results.length,
                           itemBuilder: (_, i) {
                             final r = results[i];
-                            final title =
-                                '${r['title'] ?? r['name'] ?? ''}';
+                            final title = '${r['title'] ?? r['name'] ?? ''}';
                             final date =
                                 '${r['release_date'] ?? r['first_air_date'] ?? ''}';
                             final poster = r['poster_path'];
@@ -2207,9 +2204,7 @@ class _DetailPageState extends State<DetailPage> {
     });
     setState(() {});
     _toast(
-      appState.isFavorite(widget.site.key, widget.vod.id)
-          ? '已收藏'
-          : '已取消收藏',
+      appState.isFavorite(widget.site.key, widget.vod.id) ? '已收藏' : '已取消收藏',
     );
   }
 
@@ -6071,7 +6066,9 @@ class _TrackingTabState extends State<TrackingTab> {
         }
         final bound =
             appState.tmdbBindings['${item['siteKey']}|${item['vodId']}'];
-        if (bound is Map && bound['id'] != null && appState.tmdbKey.isNotEmpty) {
+        if (bound is Map &&
+            bound['id'] != null &&
+            appState.tmdbKey.isNotEmpty) {
           final detail = await TmdbApi.get('${bound['type']}/${bound['id']}');
           if (detail is Map) {
             final next = detail['next_episode_to_air'];
@@ -6207,9 +6204,7 @@ class _TrackingTabState extends State<TrackingTab> {
                           .firstOrNull;
                       if (site == null) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('当前订阅里没有这个站源，切换订阅后再打开'),
-                          ),
+                          const SnackBar(content: Text('当前订阅里没有这个站源，切换订阅后再打开')),
                         );
                         return;
                       }
