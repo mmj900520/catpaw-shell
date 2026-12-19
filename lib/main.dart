@@ -413,6 +413,8 @@ class AppState extends ChangeNotifier {
   String playerPref = 'mpv'; // mpv | webview
   List<Map<String, dynamic>> history = [];
   List<Map<String, dynamic>> favorites = [];
+  List<Map<String, dynamic>> tracking = [];
+  Map<String, dynamic> tmdbBindings = {};
   // 原生设置（不内嵌订阅源网页设置，避免乱码/串版）
   Map<String, dynamic> cfg = {};
   List<Map<String, dynamic>> subscriptions = [];
@@ -523,6 +525,13 @@ class AppState extends ChangeNotifier {
     playerPref = p.getString('playerPref') ?? 'mpv';
     history = _decodeList(p.getString('history'));
     favorites = _decodeList(p.getString('favorites'));
+    tracking = _decodeList(p.getString('tracking'));
+    final tb = p.getString('tmdbBindings');
+    if (tb != null && tb.isNotEmpty) {
+      try {
+        tmdbBindings = (jsonDecode(tb) as Map).cast<String, dynamic>();
+      } catch (_) {}
+    }
     final ns = p.getString('nativeSettings');
     if (ns != null && ns.isNotEmpty) {
       try {
@@ -629,6 +638,36 @@ class AppState extends ChangeNotifier {
     history.insert(0, item);
     if (history.length > 100) history = history.sublist(0, 100);
     await savePref('history', jsonEncode(history));
+    notifyListeners();
+  }
+
+  bool isTracking(String siteKey, String vodId) =>
+      tracking.any((e) => e['siteKey'] == siteKey && e['vodId'] == vodId);
+
+  Future<void> toggleTracking(Map<String, dynamic> item) async {
+    if (isTracking('${item['siteKey']}', '${item['vodId']}')) {
+      tracking.removeWhere(
+        (e) => e['siteKey'] == item['siteKey'] && e['vodId'] == item['vodId'],
+      );
+    } else {
+      tracking.insert(0, item);
+    }
+    await savePref('tracking', jsonEncode(tracking));
+    notifyListeners();
+  }
+
+  Future<void> saveTracking() async {
+    await savePref('tracking', jsonEncode(tracking));
+    notifyListeners();
+  }
+
+  Future<void> setTmdbBinding(String key, Map<String, dynamic>? v) async {
+    if (v == null) {
+      tmdbBindings.remove(key);
+    } else {
+      tmdbBindings[key] = v;
+    }
+    await savePref('tmdbBindings', jsonEncode(tmdbBindings));
     notifyListeners();
   }
 
@@ -837,11 +876,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
         .toList();
     Widget pageOf(String id) => switch (id) {
       'tmdb' => const TmdbTab(),
-      'calendar' => const PlaceholderTab(
-        icon: Icons.calendar_month,
-        title: '追剧日历',
-        desc: 'TMDB 播出日历 + 追剧提醒，后续阶段',
-      ),
+      'calendar' => const TrackingTab(),
       'library' => const LibraryTab(),
       'live' => const LiveTab(),
       'settings' => const SettingsTab(),
@@ -1658,9 +1693,35 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
+  String get _bindKey => '${widget.site.key}|${widget.vod.id}';
+
+  Future<void> _loadTmdbById(String type, Object id) async {
+    final detail = await TmdbApi.get('$type/$id', {
+      'append_to_response': 'credits',
+    });
+    if (detail is Map && mounted) {
+      setState(() {
+        _tmdb = detail.cast<String, dynamic>();
+        final credits = detail['credits'];
+        if (credits is Map && credits['cast'] is List) {
+          _cast = (credits['cast'] as List)
+              .whereType<Map>()
+              .take(15)
+              .map((e) => e.cast<String, dynamic>())
+              .toList();
+        }
+      });
+    }
+  }
+
   Future<void> _loadTmdb() async {
     if (appState.tmdbKey.isEmpty || !appState.tmdbConfig.enabled) return;
     try {
+      final bound = appState.tmdbBindings[_bindKey];
+      if (bound is Map && bound['id'] != null) {
+        await _loadTmdbById('${bound['type'] ?? 'tv'}', bound['id']);
+        return;
+      }
       final wait = Duration(
         milliseconds: (appState.tmdbConfig.matchWaitSec * 1000).round(),
       );
@@ -1852,6 +1913,306 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  // 剪刀：去片头片尾设置（按剧名保存，播放自动生效）
+  Future<void> _showSkipSettings() async {
+    final p = await SharedPreferences.getInstance();
+    var intro = p.getInt('skipIntro:$_name') ?? 0;
+    var outro = p.getInt('skipOutro:$_name') ?? 0;
+    if (!mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF17171E),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            18,
+            20,
+            24 + MediaQuery.of(ctx).viewInsets.bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '去片头片尾',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '「$_name」每集自动跳过，0 为关闭',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  const Text('片头跳过'),
+                  const Spacer(),
+                  Text(
+                    '$intro 秒',
+                    style: const TextStyle(color: Color(0xFF2F7CF6)),
+                  ),
+                ],
+              ),
+              Slider(
+                value: intro.toDouble().clamp(0, 300),
+                max: 300,
+                divisions: 60,
+                label: '$intro 秒',
+                onChanged: (v) => setLocal(() => intro = v.round()),
+              ),
+              Row(
+                children: [
+                  const Text('片尾跳过'),
+                  const Spacer(),
+                  Text(
+                    '$outro 秒',
+                    style: const TextStyle(color: Color(0xFF2F7CF6)),
+                  ),
+                ],
+              ),
+              Slider(
+                value: outro.toDouble().clamp(0, 300),
+                max: 300,
+                divisions: 60,
+                label: '$outro 秒',
+                onChanged: (v) => setLocal(() => outro = v.round()),
+              ),
+              const Text(
+                '片尾到达设定位置自动切下一集（无下一集时停在片尾前）。',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () => setLocal(() {
+                      intro = 0;
+                      outro = 0;
+                    }),
+                    child: const Text('清除'),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: () async {
+                      await p.setInt('skipIntro:$_name', intro);
+                      await p.setInt('skipOutro:$_name', outro);
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      _toast('已保存：片头跳 $intro 秒 · 片尾跳 $outro 秒');
+                    },
+                    child: const Text('保存'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 第二个：手动匹配 TMDB（搜索选择并绑定）
+  Future<void> _showTmdbMatch() async {
+    if (appState.tmdbKey.isEmpty) {
+      _toast('先到设置 → TMDB 配置填 Key');
+      return;
+    }
+    final ctrl = TextEditingController(text: _name);
+    var results = <Map<String, dynamic>>[];
+    var searching = false;
+    Future<void> search(StateSetter setLocal) async {
+      setLocal(() => searching = true);
+      try {
+        final data = await TmdbApi.get('search/multi', {
+          'query': ctrl.text.trim(),
+        });
+        if (data is Map && data['results'] is List) {
+          results = (data['results'] as List)
+              .whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .where(
+                (e) => e['media_type'] == 'movie' || e['media_type'] == 'tv',
+              )
+              .toList();
+        }
+      } catch (_) {}
+      setLocal(() => searching = false);
+    }
+
+    if (!mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF17171E),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          if (results.isEmpty && !searching) {
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => search(setLocal),
+            );
+          }
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.75,
+            builder: (_, scrollCtrl) => Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: Row(
+                    children: [
+                      const Text(
+                        '匹配 TMDB',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (appState.tmdbBindings.containsKey(_bindKey))
+                        TextButton(
+                          onPressed: () async {
+                            await appState.setTmdbBinding(_bindKey, null);
+                            setState(() {
+                              _tmdb = null;
+                              _cast = [];
+                            });
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            _toast('已解除 TMDB 绑定');
+                            _loadTmdb();
+                          },
+                          child: const Text('解除绑定'),
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: ctrl,
+                          decoration: const InputDecoration(
+                            hintText: '搜索片名',
+                            isDense: true,
+                          ),
+                          onSubmitted: (_) => search(setLocal),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.search),
+                        onPressed: () => search(setLocal),
+                      ),
+                    ],
+                  ),
+                ),
+                if (searching) const LinearProgressIndicator(minHeight: 2),
+                Expanded(
+                  child: results.isEmpty
+                      ? const Center(
+                          child: Text(
+                            '无结果，改个片名再搜',
+                            style: TextStyle(color: Colors.grey),
+                          ),
+                        )
+                      : ListView.builder(
+                          controller: scrollCtrl,
+                          itemCount: results.length,
+                          itemBuilder: (_, i) {
+                            final r = results[i];
+                            final title =
+                                '${r['title'] ?? r['name'] ?? ''}';
+                            final date =
+                                '${r['release_date'] ?? r['first_air_date'] ?? ''}';
+                            final poster = r['poster_path'];
+                            return ListTile(
+                              leading: poster == null
+                                  ? const SizedBox(
+                                      width: 40,
+                                      child: Icon(Icons.movie_outlined),
+                                    )
+                                  : Image.network(
+                                      TmdbApi.image('$poster', 'w185'),
+                                      width: 40,
+                                      height: 56,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) =>
+                                          const SizedBox(width: 40),
+                                    ),
+                              title: Text(title),
+                              subtitle: Text(
+                                '${r['media_type'] == 'tv' ? '剧集' : '电影'} · ${date.length >= 4 ? date.substring(0, 4) : date} · ★ ${r['vote_average'] ?? '-'}',
+                              ),
+                              trailing: const Icon(Icons.link),
+                              onTap: () async {
+                                await appState.setTmdbBinding(_bindKey, {
+                                  'type': '${r['media_type']}',
+                                  'id': r['id'],
+                                  'title': title,
+                                });
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                await _loadTmdbById(
+                                  '${r['media_type']}',
+                                  r['id'],
+                                );
+                                _toast('已绑定 TMDB「$title」');
+                              },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // 日历：一键添加追剧（加入追剧日历并检查更新）
+  Future<void> _toggleTracking() async {
+    final on = appState.isTracking(widget.site.key, widget.vod.id);
+    await appState.toggleTracking({
+      'siteKey': widget.site.key,
+      'siteName': widget.site.name,
+      'vodId': widget.vod.id,
+      'name': _name,
+      'pic': _pic,
+      'epCount': _eps.length,
+      'remarks': _statusTag,
+      'tmdbType': '${_tmdb?['media_type'] ?? ''}',
+      'added': DateTime.now().millisecondsSinceEpoch,
+      'lastCheck': DateTime.now().millisecondsSinceEpoch,
+    });
+    setState(() {});
+    _toast(on ? '已移出追剧' : '已加入追剧日历，有更新会在日历里标出');
+  }
+
+  Future<void> _toggleFavorite() async {
+    await appState.toggleFavorite({
+      'siteKey': widget.site.key,
+      'siteName': widget.site.name,
+      'vodId': widget.vod.id,
+      'name': _name,
+      'pic': _pic,
+    });
+    setState(() {});
+    _toast(
+      appState.isFavorite(widget.site.key, widget.vod.id)
+          ? '已收藏'
+          : '已取消收藏',
+    );
+  }
+
   void _showEpisodeDrawer() {
     showModalBottomSheet(
       context: context,
@@ -1925,22 +2286,70 @@ class _DetailPageState extends State<DetailPage> {
           SliverAppBar(
             expandedHeight: 470,
             pinned: true,
-            actions: [
-              IconButton(
-                icon: Icon(
-                  fav ? Icons.favorite : Icons.favorite_border,
-                  color: fav ? Colors.red : null,
+            leading: Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: CircleAvatar(
+                radius: 19,
+                backgroundColor: Colors.black.withValues(alpha: 0.45),
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.arrow_back, size: 20),
+                  onPressed: () => Navigator.pop(context),
                 ),
-                onPressed: () async {
-                  await appState.toggleFavorite({
-                    'siteKey': widget.site.key,
-                    'siteName': widget.site.name,
-                    'vodId': widget.vod.id,
-                    'name': _name,
-                    'pic': _pic,
-                  });
-                  setState(() {});
-                },
+              ),
+            ),
+            actions: [
+              Container(
+                margin: const EdgeInsets.only(right: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: '去片头片尾',
+                      icon: const Icon(Icons.content_cut, size: 20),
+                      onPressed: _showSkipSettings,
+                    ),
+                    IconButton(
+                      tooltip: '匹配 TMDB',
+                      icon: Icon(
+                        Icons.movie_creation_outlined,
+                        size: 20,
+                        color: appState.tmdbBindings.containsKey(_bindKey)
+                            ? const Color(0xFF2F7CF6)
+                            : null,
+                      ),
+                      onPressed: _showTmdbMatch,
+                    ),
+                    IconButton(
+                      tooltip: '追剧',
+                      icon: Icon(
+                        appState.isTracking(widget.site.key, widget.vod.id)
+                            ? Icons.calendar_month
+                            : Icons.calendar_month_outlined,
+                        size: 20,
+                        color:
+                            appState.isTracking(widget.site.key, widget.vod.id)
+                            ? const Color(0xFF2F7CF6)
+                            : null,
+                      ),
+                      onPressed: _toggleTracking,
+                    ),
+                    IconButton(
+                      tooltip: '收藏',
+                      icon: Icon(
+                        fav ? Icons.favorite : Icons.favorite_border,
+                        size: 20,
+                        color: fav ? Colors.red : null,
+                      ),
+                      onPressed: _toggleFavorite,
+                    ),
+                  ],
+                ),
               ),
             ],
             flexibleSpace: FlexibleSpaceBar(
@@ -2469,6 +2878,8 @@ class _PlayerPageState extends State<PlayerPage> {
   Duration _seekTarget = Duration.zero;
   bool _seeking = false;
   int _skipIntro = 0;
+  int _skipOutro = 0;
+  bool _outroTriggered = false;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   // 卡顿自动换线
   bool _autoSwitch = true;
@@ -2605,6 +3016,7 @@ class _PlayerPageState extends State<PlayerPage> {
   Future<void> _loadPrefs() async {
     final p = await SharedPreferences.getInstance();
     _skipIntro = p.getInt('skipIntro:${widget.title}') ?? 0;
+    _skipOutro = p.getInt('skipOutro:${widget.title}') ?? 0;
     _autoSwitch = p.getBool('playerAutoSwitch') ?? true;
     try {
       final b = await const MethodChannel(
@@ -2708,6 +3120,20 @@ class _PlayerPageState extends State<PlayerPage> {
       _bufferingSince = b ? (_bufferingSince ?? DateTime.now()) : null;
     });
     _posSub = _player.stream.position.listen((pos) {
+      // 片尾跳过：到设定位置自动切下一集
+      final dur = _player.state.duration;
+      if (_skipOutro > 0 &&
+          !_outroTriggered &&
+          dur > Duration(seconds: _skipOutro + 10) &&
+          pos >= dur - Duration(seconds: _skipOutro)) {
+        _outroTriggered = true;
+        if (_epIndex + 1 < _eps.length) {
+          _toast('跳过片尾，播放下一集');
+          _switchEpisode(_flag, _epIndex + 1);
+        } else {
+          _toast('已到片尾');
+        }
+      }
       if (pos > _lastPos + const Duration(milliseconds: 500)) {
         _lastPos = pos;
         _lastPosAdvance = DateTime.now();
@@ -2871,6 +3297,7 @@ class _PlayerPageState extends State<PlayerPage> {
         _toast('该集需网页解析，返回详情页播放');
         return;
       }
+      _outroTriggered = false;
       setState(() {
         _flag = flag;
         _epIndex = index;
@@ -5581,6 +6008,236 @@ class _SiteSearchPageState extends State<SiteSearchPage> {
 }
 
 // ---------------- 媒体库 ----------------
+
+// ---------------- 追剧日历 ----------------
+class TrackingTab extends StatefulWidget {
+  const TrackingTab({super.key});
+  @override
+  State<TrackingTab> createState() => _TrackingTabState();
+}
+
+class _TrackingTabState extends State<TrackingTab> {
+  bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    appState.addListener(_onState);
+  }
+
+  @override
+  void dispose() {
+    appState.removeListener(_onState);
+    super.dispose();
+  }
+
+  void _onState() {
+    if (mounted) setState(() {});
+  }
+
+  /// 检查更新：逐个拉详情比集数，TMDB 绑定的带下集播出日。
+  Future<void> _checkUpdates() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    var updated = 0;
+    for (final item in appState.tracking) {
+      try {
+        final site = appState.sites
+            .where((e) => e.key == item['siteKey'])
+            .firstOrNull;
+        if (site != null) {
+          final data = await Http.postJson('${site.apiBase}/detail', {
+            'id': [item['vodId']],
+          });
+          if (data is Map &&
+              data['list'] is List &&
+              (data['list'] as List).isNotEmpty) {
+            final vod = ((data['list'] as List).first as Map)
+                .cast<String, dynamic>();
+            final groups = '${vod['vod_play_url'] ?? ''}'.split(r'$$$');
+            var count = 0;
+            for (final g in groups) {
+              final n = g.split('#').where((e) => e.trim().isNotEmpty).length;
+              if (n > count) count = n;
+            }
+            final old = (item['epCount'] as num?)?.toInt() ?? 0;
+            if (count > old) {
+              item['newEps'] = count - old;
+              updated++;
+            }
+            item['epCount'] = count;
+            item['remarks'] = '${vod['vod_remarks'] ?? item['remarks'] ?? ''}';
+          }
+        }
+        final bound =
+            appState.tmdbBindings['${item['siteKey']}|${item['vodId']}'];
+        if (bound is Map && bound['id'] != null && appState.tmdbKey.isNotEmpty) {
+          final detail = await TmdbApi.get('${bound['type']}/${bound['id']}');
+          if (detail is Map) {
+            final next = detail['next_episode_to_air'];
+            if (next is Map) {
+              item['nextAir'] = '${next['air_date'] ?? ''}';
+              item['nextEp'] =
+                  'S${next['season_number']}E${next['episode_number']}';
+            } else {
+              item['nextAir'] = '';
+              item['nextEp'] = '';
+            }
+          }
+        }
+      } catch (_) {}
+      item['lastCheck'] = DateTime.now().millisecondsSinceEpoch;
+    }
+    await appState.saveTracking();
+    if (mounted) {
+      setState(() => _checking = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(updated > 0 ? '$updated 部有新集更新' : '检查完成，暂无新集'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = appState.tracking;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('追剧日历'),
+        actions: [
+          IconButton(
+            tooltip: '检查更新',
+            icon: _checking
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh),
+            onPressed: items.isEmpty ? null : _checkUpdates,
+          ),
+        ],
+      ),
+      body: items.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(32),
+                child: Text(
+                  '还没追剧\n详情页点右上角日历图标一键添加',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.grey, height: 1.6),
+                ),
+              ),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 110),
+              itemCount: items.length,
+              itemBuilder: (_, i) {
+                final it = items[i];
+                final newEps = (it['newEps'] as num?)?.toInt() ?? 0;
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1A1A1E),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: ListTile(
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.network(
+                        '${it['pic'] ?? ''}',
+                        width: 46,
+                        height: 64,
+                        fit: BoxFit.cover,
+                        cacheWidth: 185,
+                        errorBuilder: (_, _, _) => const SizedBox(
+                          width: 46,
+                          height: 64,
+                          child: Icon(Icons.movie_outlined),
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      '${it['name'] ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      [
+                        '${it['siteName'] ?? ''}',
+                        '共 ${it['epCount'] ?? 0} 集',
+                        if ('${it['remarks'] ?? ''}'.isNotEmpty)
+                          '${it['remarks']}',
+                        if ('${it['nextAir'] ?? ''}'.isNotEmpty)
+                          '下集 ${it['nextEp']} · ${it['nextAir']}',
+                      ].join(' · '),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (newEps > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.red,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '+$newEps 新集',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 20),
+                          onPressed: () async {
+                            await appState.toggleTracking(it);
+                          },
+                        ),
+                      ],
+                    ),
+                    onTap: () async {
+                      final site = appState.sites
+                          .where((e) => e.key == it['siteKey'])
+                          .firstOrNull;
+                      if (site == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('当前订阅里没有这个站源，切换订阅后再打开'),
+                          ),
+                        );
+                        return;
+                      }
+                      it['newEps'] = 0;
+                      await appState.saveTracking();
+                      if (!context.mounted) return;
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => DetailPage(
+                            site: site,
+                            vod: Vod(
+                              '${it['vodId']}',
+                              '${it['name'] ?? ''}',
+                              '${it['pic'] ?? ''}',
+                              '${it['remarks'] ?? ''}',
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
 class LibraryTab extends StatefulWidget {
   const LibraryTab({super.key});
   @override
