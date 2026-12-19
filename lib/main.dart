@@ -389,6 +389,7 @@ class AppState extends ChangeNotifier {
   String homePageUrl = '';
   String sourceUrl = kDefaultSourceUrl;
   String tmdbKey = '';
+  TmdbConfig tmdbConfig = TmdbConfig();
   String playerPref = 'mpv'; // mpv | webview
   List<Map<String, dynamic>> history = [];
   List<Map<String, dynamic>> favorites = [];
@@ -463,6 +464,14 @@ class AppState extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     sourceUrl = p.getString('sourceUrl') ?? kDefaultSourceUrl;
     tmdbKey = p.getString('tmdbKey') ?? '';
+    final tc = p.getString('tmdbConfig');
+    if (tc != null && tc.isNotEmpty) {
+      try {
+        tmdbConfig = TmdbConfig.fromJson(
+          (jsonDecode(tc) as Map).cast<String, dynamic>(),
+        );
+      } catch (_) {}
+    }
     playerPref = p.getString('playerPref') ?? 'mpv';
     history = _decodeList(p.getString('history'));
     favorites = _decodeList(p.getString('favorites'));
@@ -479,6 +488,11 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       return [];
     }
+  }
+
+  Future<void> saveTmdbConfig() async {
+    await savePref('tmdbConfig', jsonEncode(tmdbConfig.toJson()));
+    notifyListeners();
   }
 
   Future<void> savePref(String k, String v) async {
@@ -1475,23 +1489,26 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Future<void> _loadTmdb() async {
-    if (appState.tmdbKey.isEmpty) return;
+    if (appState.tmdbKey.isEmpty || !appState.tmdbConfig.enabled) return;
     try {
-      final q = Uri.encodeQueryComponent(_name);
-      final search = await Http.getJson(
-        'https://api.themoviedb.org/3/search/multi?api_key=${appState.tmdbKey}&language=zh-CN&query=$q',
+      final wait = Duration(
+        milliseconds: (appState.tmdbConfig.matchWaitSec * 1000).round(),
       );
+      final search = await TmdbApi.get('search/multi', {
+        'query': _name,
+      }).timeout(wait > Duration.zero ? wait : const Duration(seconds: 10));
       if (search is! Map ||
           search['results'] is! List ||
-          (search['results'] as List).isEmpty)
+          (search['results'] as List).isEmpty) {
         return;
+      }
       final first = ((search['results'] as List).first as Map)
           .cast<String, dynamic>();
       final type = '${first['media_type'] ?? 'movie'}';
       if (type != 'movie' && type != 'tv') return;
-      final detail = await Http.getJson(
-        'https://api.themoviedb.org/3/$type/${first['id']}?api_key=${appState.tmdbKey}&language=zh-CN&append_to_response=credits',
-      );
+      final detail = await TmdbApi.get('$type/${first['id']}', {
+        'append_to_response': 'credits',
+      }).timeout(wait > Duration.zero ? wait : const Duration(seconds: 10));
       if (detail is Map && mounted) {
         setState(() {
           _tmdb = detail.cast<String, dynamic>();
@@ -1511,7 +1528,7 @@ class _DetailPageState extends State<DetailPage> {
   String get _backdrop {
     final b = _tmdb?['backdrop_path'];
     if (b != null && '$b'.isNotEmpty) {
-      return 'https://image.tmdb.org/t/p/w780$b';
+      return TmdbApi.image('$b', 'w780');
     }
     return _pic;
   }
@@ -2132,7 +2149,7 @@ class _DetailPageState extends State<DetailPage> {
                                   backgroundImage: p == null
                                       ? null
                                       : NetworkImage(
-                                          'https://image.tmdb.org/t/p/w185$p',
+                                          TmdbApi.image('$p', 'w185'),
                                         ),
                                   child: p == null
                                       ? const Icon(Icons.person)
@@ -3488,6 +3505,251 @@ class _WebPageState extends State<WebPage> {
 }
 
 // ---------------- TMDB ----------------
+// ---------------- TMDB 配置 ----------------
+class TmdbCategoryDef {
+  final String id;
+  final String name;
+  final String path;
+  final Map<String, String> params;
+  const TmdbCategoryDef(
+    this.id,
+    this.name,
+    this.path, [
+    this.params = const {},
+  ]);
+}
+
+const List<TmdbCategoryDef> kTmdbCategories = [
+  TmdbCategoryDef('today_hot', '今日热门', 'trending/all/day'),
+  TmdbCategoryDef('cn_anime', '国产动漫', 'discover/tv', {
+    'with_genres': '16',
+    'with_origin_country': 'CN',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('zh_tv_airing', '华语在播热剧', 'discover/tv', {
+    'with_original_language': 'zh',
+    'sort_by': 'popularity.desc',
+    'first_air_date.lte': '2099-12-31',
+  }),
+  TmdbCategoryDef('zh_movie_new', '华语新片热榜', 'discover/movie', {
+    'with_original_language': 'zh',
+    'sort_by': 'primary_release_date.desc',
+    'vote_count.gte': '10',
+  }),
+  TmdbCategoryDef('zh_great', '华语精彩', 'discover/movie', {
+    'with_original_language': 'zh',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('zh_movie', '华语电影', 'discover/movie', {
+    'with_original_language': 'zh',
+    'sort_by': 'vote_average.desc',
+    'vote_count.gte': '100',
+  }),
+  TmdbCategoryDef('zh_tv_acclaim', '华语口碑剧', 'discover/tv', {
+    'with_original_language': 'zh',
+    'sort_by': 'vote_average.desc',
+    'vote_count.gte': '50',
+  }),
+  TmdbCategoryDef('zh_movie_top', '华语高分片', 'discover/movie', {
+    'with_original_language': 'zh',
+    'sort_by': 'vote_average.desc',
+    'vote_count.gte': '500',
+  }),
+  TmdbCategoryDef('now_playing', '院线热映', 'movie/now_playing'),
+  TmdbCategoryDef('anime_tv', '动画番剧', 'discover/tv', {
+    'with_genres': '16',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('week_hot', '本週热门', 'trending/all/week'),
+  TmdbCategoryDef('upcoming', '即将上映', 'movie/upcoming'),
+  TmdbCategoryDef('movie_popular', '热门电影', 'movie/popular'),
+  TmdbCategoryDef('tv_popular', '热播剧集', 'tv/popular'),
+  TmdbCategoryDef('tv_on_air', '连载追剧', 'tv/on_the_air'),
+  TmdbCategoryDef('tv_today', '今日播出', 'tv/airing_today'),
+  TmdbCategoryDef('classic_top', '高分经典', 'discover/movie', {
+    'sort_by': 'vote_average.desc',
+    'vote_count.gte': '1000',
+    'primary_release_date.lte': '2000-12-31',
+  }),
+  TmdbCategoryDef('tv_acclaim', '口碑神剧', 'discover/tv', {
+    'sort_by': 'vote_average.desc',
+    'vote_count.gte': '500',
+  }),
+  TmdbCategoryDef('zh_variety', '华语综艺', 'discover/tv', {
+    'with_genres': '10764',
+    'with_original_language': 'zh',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('anime_movie', '动画电影', 'discover/movie', {
+    'with_genres': '16',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('kr_tv', '热门韩剧', 'discover/tv', {
+    'with_origin_country': 'KR',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('jp_tv', '热门日剧', 'discover/tv', {
+    'with_origin_country': 'JP',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('action_adv', '动作冒险', 'discover/movie', {
+    'with_genres': '28|12',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('scifi_fantasy', '科幻奇幻', 'discover/movie', {
+    'with_genres': '878|14',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('mystery_thriller', '悬疑惊悚', 'discover/movie', {
+    'with_genres': '9648|53',
+    'sort_by': 'popularity.desc',
+  }),
+  TmdbCategoryDef('doc_top', '高分纪录', 'discover/movie', {
+    'with_genres': '99',
+    'sort_by': 'vote_average.desc',
+    'vote_count.gte': '50',
+  }),
+];
+
+const List<String> kTmdbStyles = ['排行榜', '经典海报', '剧照宽卡', '双排信息', '首推聚焦'];
+
+class TmdbConfig {
+  bool enabled = true;
+  String carouselSource = 'today_hot';
+  // 有序分类：id -> (enabled, style)
+  List<Map<String, dynamic>> categories = defaultCategories();
+  List<String> preferredSites = [];
+  String posterStyle = '轮播'; // 固定 | 随机 | 轮播
+  double matchWaitSec = 3;
+  int maxCache = 200;
+  String apiProxy = '';
+  String imageProxy = '';
+
+  static List<Map<String, dynamic>> defaultCategories() {
+    const on = {
+      'today_hot': '首推聚焦',
+      'zh_tv_airing': '剧照宽卡',
+      'zh_movie_new': '排行榜',
+      'cn_anime': '经典海报',
+      'now_playing': '经典海报',
+      'kr_tv': '双排信息',
+      'classic_top': '排行榜',
+      'anime_tv': '经典海报',
+    };
+    return [
+      for (final c in kTmdbCategories)
+        {
+          'id': c.id,
+          'enabled': on.containsKey(c.id),
+          'style': on[c.id] ?? '经典海报',
+        },
+    ];
+  }
+
+  Map<String, dynamic> toJson() => {
+    'enabled': enabled,
+    'carouselSource': carouselSource,
+    'categories': categories,
+    'preferredSites': preferredSites,
+    'posterStyle': posterStyle,
+    'matchWaitSec': matchWaitSec,
+    'maxCache': maxCache,
+    'apiProxy': apiProxy,
+    'imageProxy': imageProxy,
+  };
+
+  static TmdbConfig fromJson(Map<String, dynamic> j) {
+    final c = TmdbConfig();
+    c.enabled = j['enabled'] != false;
+    c.carouselSource = '${j['carouselSource'] ?? 'today_hot'}';
+    if (j['categories'] is List) {
+      final saved = (j['categories'] as List)
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .where((e) => kTmdbCategories.any((d) => d.id == e['id']))
+          .toList();
+      final ids = saved.map((e) => '${e['id']}').toSet();
+      for (final d in kTmdbCategories) {
+        if (!ids.contains(d.id)) {
+          saved.add({'id': d.id, 'enabled': false, 'style': '经典海报'});
+        }
+      }
+      if (saved.isNotEmpty) c.categories = saved;
+    }
+    if (j['preferredSites'] is List) {
+      c.preferredSites = (j['preferredSites'] as List)
+          .map((e) => '$e')
+          .take(3)
+          .toList();
+    }
+    c.posterStyle = '${j['posterStyle'] ?? '轮播'}';
+    c.matchWaitSec = (j['matchWaitSec'] as num?)?.toDouble() ?? 3;
+    c.maxCache = (j['maxCache'] as num?)?.toInt() ?? 200;
+    c.apiProxy = '${j['apiProxy'] ?? ''}';
+    c.imageProxy = '${j['imageProxy'] ?? ''}';
+    return c;
+  }
+}
+
+class TmdbApi {
+  static final Map<String, dynamic> _cache = {};
+  static int get cacheCount => _cache.length;
+  static void clearCache() => _cache.clear();
+
+  static String get apiBase {
+    final p = appState.tmdbConfig.apiProxy.trim();
+    if (p.isEmpty) return 'https://api.themoviedb.org/3';
+    return p.endsWith('/') ? p.substring(0, p.length - 1) : p;
+  }
+
+  static String image(String? path, [String size = 'w342']) {
+    if (path == null || path.isEmpty) return '';
+    final p = appState.tmdbConfig.imageProxy.trim();
+    final base = p.isEmpty
+        ? 'https://image.tmdb.org/t/p'
+        : (p.endsWith('/') ? p.substring(0, p.length - 1) : p);
+    return '$base/$size$path';
+  }
+
+  static Future<dynamic> get(
+    String path, [
+    Map<String, String> params = const {},
+  ]) async {
+    final query = {'api_key': appState.tmdbKey, 'language': 'zh-CN', ...params};
+    final url = Uri.parse('$apiBase/$path')
+        .replace(queryParameters: query)
+        .toString();
+    final cacheKey = '$path?${Uri(queryParameters: params).query}';
+    if (_cache.containsKey(cacheKey)) return _cache[cacheKey];
+    final data = await Http.getJson(url);
+    _cache[cacheKey] = data;
+    final max = appState.tmdbConfig.maxCache;
+    while (_cache.length > max && _cache.isNotEmpty) {
+      _cache.remove(_cache.keys.first);
+    }
+    return data;
+  }
+
+  static Future<List<Map<String, dynamic>>> categoryItems(
+    TmdbCategoryDef def,
+  ) async {
+    final data = await get(def.path, {...def.params, 'page': '1'});
+    if (data is Map && data['results'] is List) {
+      return (data['results'] as List)
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .where((e) => '${e['title'] ?? e['name'] ?? ''}'.isNotEmpty)
+          .toList();
+    }
+    return [];
+  }
+}
+
+TmdbCategoryDef tmdbDefOf(String id) => kTmdbCategories.firstWhere(
+  (c) => c.id == id,
+  orElse: () => kTmdbCategories.first,
+);
+
 class TmdbTab extends StatefulWidget {
   const TmdbTab({super.key});
   @override
@@ -3495,22 +3757,19 @@ class TmdbTab extends StatefulWidget {
 }
 
 class _TmdbTabState extends State<TmdbTab> {
-  List<Map<String, dynamic>> _items = [];
-  String _status = '';
-  bool _loading = false;
-  String _kind = 'all'; // all | movie | tv
   final _pageCtrl = PageController(viewportFraction: 0.92);
   Timer? _timer;
   int _carousel = 0;
+  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
     appState.addListener(_onState);
-    _load();
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (!mounted || _items.isEmpty || !_pageCtrl.hasClients) return;
-      _carousel = (_carousel + 1) % (_items.length > 5 ? 5 : _items.length);
+      if (!mounted || !_pageCtrl.hasClients) return;
+      if (appState.tmdbConfig.posterStyle != '轮播') return;
+      _carousel = (_carousel + 1) % 5;
       _pageCtrl.animateToPage(
         _carousel,
         duration: const Duration(milliseconds: 450),
@@ -3528,57 +3787,423 @@ class _TmdbTabState extends State<TmdbTab> {
   }
 
   void _onState() {
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _load() async {
-    if (appState.tmdbKey.isEmpty) {
-      setState(() => _status = 'no-key');
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _status = '';
-    });
-    try {
-      final path = _kind == 'all'
-          ? 'trending/all/day'
-          : _kind == 'movie'
-          ? 'movie/popular'
-          : 'tv/popular';
-      final data = await Http.getJson(
-        'https://api.themoviedb.org/3/$path?api_key=${appState.tmdbKey}&language=zh-CN&page=1',
-      );
-      if (!mounted) return;
-      setState(() {
-        _items = (data is Map && data['results'] is List)
-            ? (data['results'] as List)
-                  .whereType<Map>()
-                  .map((e) => e.cast<String, dynamic>())
-                  .toList()
-            : [];
-        _loading = false;
-        _status = _items.isEmpty ? '无数据' : '';
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _status = '失败：$e';
-        });
-      }
-    }
+    if (mounted) setState(() => _generation++);
   }
 
   String _title(Map<String, dynamic> m) => '${m['title'] ?? m['name'] ?? ''}';
+  String _score(Map<String, dynamic> m) =>
+      '★ ${(m['vote_average'] as num? ?? 0).toStringAsFixed(1)}';
+  String _year(Map<String, dynamic> m) =>
+      '${m['release_date'] ?? m['first_air_date'] ?? ''}'.split('-').first;
 
   void _openTmdb(Map<String, dynamic> m) {
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => TmdbDetailPage(item: m)));
   }
 
+  Widget _posterCard(Map<String, dynamic> m, {double width = 110}) {
+    return InkWell(
+      onTap: () => _openTmdb(m),
+      child: SizedBox(
+        width: width,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.network(
+                TmdbApi.image('${m['poster_path'] ?? ''}'),
+                width: width,
+                height: width * 1.45,
+                fit: BoxFit.cover,
+                cacheWidth: 360,
+                errorBuilder: (_, _, _) => Container(
+                  width: width,
+                  height: width * 1.45,
+                  color: Colors.grey.shade900,
+                  child: const Icon(Icons.movie, color: Colors.grey),
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              _title(m),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12),
+            ),
+            Text(
+              '${_score(m)}  ${_year(m)}',
+              style: const TextStyle(fontSize: 11, color: Colors.grey),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _wideCard(Map<String, dynamic> m, {double width = 220}) {
+    return InkWell(
+      onTap: () => _openTmdb(m),
+      child: SizedBox(
+        width: width,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Stack(
+                children: [
+                  Image.network(
+                    TmdbApi.image(
+                      '${m['backdrop_path'] ?? m['poster_path'] ?? ''}',
+                      'w780',
+                    ),
+                    width: width,
+                    height: width * 0.56,
+                    fit: BoxFit.cover,
+                    cacheWidth: 720,
+                    errorBuilder: (_, _, _) => Container(
+                      width: width,
+                      height: width * 0.56,
+                      color: Colors.grey.shade900,
+                    ),
+                  ),
+                  Positioned(
+                    left: 6,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        _score(m),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.amber,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              _title(m),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _categoryRow(Map<String, dynamic> cfg) {
+    final def = tmdbDefOf('${cfg['id']}');
+    final style = '${cfg['style'] ?? '经典海报'}';
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      key: ValueKey('tmdb-${def.id}-$_generation'),
+      future: TmdbApi.categoryItems(def),
+      builder: (_, snap) {
+        final items = snap.data ?? [];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 18, 14, 8),
+              child: Row(
+                children: [
+                  Text(
+                    def.name,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    style,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                  if (snap.connectionState == ConnectionState.waiting) ...[
+                    const SizedBox(width: 8),
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (snap.hasError)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14),
+                child: Text(
+                  '加载失败，检查 Key / 代理',
+                  style: TextStyle(color: Colors.grey, fontSize: 12),
+                ),
+              )
+            else if (items.isNotEmpty)
+              _styleRow(style, items),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _styleRow(String style, List<Map<String, dynamic>> items) {
+    switch (style) {
+      case '排行榜':
+        return SizedBox(
+          height: 196,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            itemCount: items.length,
+            itemBuilder: (_, i) => Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '${i + 1}',
+                    style: TextStyle(
+                      fontSize: 52,
+                      fontWeight: FontWeight.w900,
+                      fontStyle: FontStyle.italic,
+                      color: i < 3 ? const Color(0xFFF5C518) : Colors.white24,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  _posterCard(items[i], width: 100),
+                ],
+              ),
+            ),
+          ),
+        );
+      case '剧照宽卡':
+        return SizedBox(
+          height: 164,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            itemCount: items.length,
+            itemBuilder: (_, i) => Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: _wideCard(items[i]),
+            ),
+          ),
+        );
+      case '双排信息':
+        final cols = (items.length / 2).ceil();
+        return SizedBox(
+          height: 168,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            itemCount: cols,
+            itemBuilder: (_, c) => SizedBox(
+              width: 250,
+              child: Column(
+                children: [
+                  for (var r = 0; r < 2; r++)
+                    if (c * 2 + r < items.length)
+                      Expanded(child: _infoRow(items[c * 2 + r])),
+                ],
+              ),
+            ),
+          ),
+        );
+      case '首推聚焦':
+        return SizedBox(
+          height: 230,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              _wideCard(items.first, width: 330),
+              const SizedBox(width: 10),
+              for (final m in items.skip(1).take(12)) ...[
+                _posterCard(m, width: 100),
+                const SizedBox(width: 10),
+              ],
+            ],
+          ),
+        );
+      default: // 经典海报
+        return SizedBox(
+          height: 196,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            itemCount: items.length,
+            itemBuilder: (_, i) => Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: _posterCard(items[i]),
+            ),
+          ),
+        );
+    }
+  }
+
+  Widget _infoRow(Map<String, dynamic> m) {
+    return InkWell(
+      onTap: () => _openTmdb(m),
+      child: Padding(
+        padding: const EdgeInsets.only(right: 12, bottom: 8),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Image.network(
+                TmdbApi.image('${m['poster_path'] ?? ''}'),
+                width: 48,
+                height: 70,
+                fit: BoxFit.cover,
+                cacheWidth: 180,
+                errorBuilder: (_, _, _) => Container(
+                  width: 48,
+                  height: 70,
+                  color: Colors.grey.shade900,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    _title(m),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${_score(m)} · ${_year(m)}',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                  Text(
+                    '${m['overview'] ?? ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _carouselWidget() {
+    final def = tmdbDefOf(appState.tmdbConfig.carouselSource);
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      key: ValueKey('tmdb-carousel-${def.id}-$_generation'),
+      future: TmdbApi.categoryItems(def),
+      builder: (_, snap) {
+        var items = (snap.data ?? [])
+            .where((m) => m['backdrop_path'] != null)
+            .toList();
+        if (items.isEmpty) return const SizedBox(height: 8);
+        if (appState.tmdbConfig.posterStyle == '随机') {
+          items = [...items]..shuffle();
+        }
+        final top = items.take(5).toList();
+        return SizedBox(
+          height: 430,
+          child: PageView.builder(
+            controller: _pageCtrl,
+            itemCount: top.length,
+            onPageChanged: (i) => _carousel = i,
+            itemBuilder: (_, i) {
+              final m = top[i];
+              return InkWell(
+                onTap: () => _openTmdb(m),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.network(
+                      TmdbApi.image('${m['backdrop_path']}', 'w780'),
+                      fit: BoxFit.cover,
+                      cacheWidth: 720,
+                      errorBuilder: (_, _, _) =>
+                          Container(color: Colors.grey.shade900),
+                    ),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Colors.black87],
+                          stops: [0.45, 1],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 14,
+                      right: 14,
+                      bottom: 12,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _title(m),
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            '${_score(m)}  ${_year(m)} · ${def.name}',
+                            style: const TextStyle(
+                              color: Colors.amber,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cfg = appState.tmdbConfig;
+    if (!cfg.enabled) {
+      return const Scaffold(
+        body: Center(
+          child: Text(
+            'TMDB 已关闭\n到「设置 → TMDB 配置」开启',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.grey, height: 1.6),
+          ),
+        ),
+      );
+    }
     if (appState.tmdbKey.isEmpty) {
       return Scaffold(
         body: Center(
@@ -3590,9 +4215,16 @@ class _TmdbTabState extends State<TmdbTab> {
                 const Icon(Icons.movie, size: 64, color: Colors.grey),
                 const SizedBox(height: 14),
                 const Text(
-                  '还没填 TMDB API Key\n到「设置」页填写后，这里显示海报轮播和今日热门，详情页也会自动填充评分和演职员。\nKey 免费申请：themoviedb.org → 设置 → API',
+                  '还没填 TMDB API Key\n到「设置 → TMDB 配置」填写后，这里显示轮播和分类，详情页也会自动填充评分和演职员。\nKey 免费申请：themoviedb.org → 设置 → API',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.grey, height: 1.6),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const TmdbSettingsPage()),
+                  ),
+                  child: const Text('去填写'),
                 ),
               ],
             ),
@@ -3600,154 +4232,428 @@ class _TmdbTabState extends State<TmdbTab> {
         ),
       );
     }
-    final carousel = _items.take(5).toList();
+    final enabled = cfg.categories.where((c) => c['enabled'] == true).toList();
     return Scaffold(
       body: RefreshIndicator(
-        onRefresh: _load,
+        onRefresh: () async {
+          TmdbApi.clearCache();
+          setState(() => _generation++);
+        },
         child: ListView(
+          padding: const EdgeInsets.only(bottom: 110),
           children: [
-            SizedBox(
-              height: 42,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                children: [
-                  for (final (k, label) in [
-                    ('all', '今日热门'),
-                    ('movie', '电影'),
-                    ('tv', '剧集'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8, top: 6),
-                      child: ChoiceChip(
-                        label: Text(label),
-                        selected: _kind == k,
-                        onSelected: (_) {
-                          setState(() => _kind = k);
-                          _load();
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (_loading) const LinearProgressIndicator(minHeight: 2),
-            if (_status.isNotEmpty && _status != 'no-key')
-              Padding(
-                padding: const EdgeInsets.all(14),
+            _carouselWidget(),
+            for (final c in enabled) _categoryRow(c),
+            if (enabled.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
                 child: Text(
-                  _status,
-                  style: const TextStyle(color: Colors.amber),
+                  '没有启用分类，到「设置 → TMDB 配置」开启',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.grey),
                 ),
               ),
-            if (carousel.isNotEmpty)
-              SizedBox(
-                height: 430,
-                child: PageView.builder(
-                  controller: _pageCtrl,
-                  itemCount: carousel.length,
-                  onPageChanged: (i) => _carousel = i,
-                  itemBuilder: (_, i) {
-                    final m = carousel[i];
-                    final b = m['backdrop_path'];
-                    return InkWell(
-                      onTap: () => _openTmdb(m),
-                      child: Container(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.zero,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              if (b != null)
-                                Image.network(
-                                  'https://image.tmdb.org/t/p/w780$b',
-                                  fit: BoxFit.cover,
-                                  cacheWidth: 720,
-                                  errorBuilder: (_, _, _) =>
-                                      Container(color: Colors.grey.shade900),
-                                ),
-                              const DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Colors.transparent,
-                                      Colors.black87,
-                                    ],
-                                    stops: [0.45, 1],
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                left: 14,
-                                right: 14,
-                                bottom: 12,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _title(m),
-                                      style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    Text(
-                                      '★ ${(m['vote_average'] as num? ?? 0).toStringAsFixed(1)}  ${m['release_date'] ?? m['first_air_date'] ?? ''}',
-                                      style: const TextStyle(
-                                        color: Colors.amber,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(14, 16, 14, 8),
-              child: Text(
-                '热门',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------- TMDB 设置页 ----------------
+class TmdbSettingsPage extends StatefulWidget {
+  const TmdbSettingsPage({super.key});
+  @override
+  State<TmdbSettingsPage> createState() => _TmdbSettingsPageState();
+}
+
+class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
+  final _keyCtrl = TextEditingController();
+  final _apiProxyCtrl = TextEditingController();
+  final _imgProxyCtrl = TextEditingController();
+  String _testResult = '';
+  bool _testing = false;
+
+  TmdbConfig get cfg => appState.tmdbConfig;
+
+  @override
+  void initState() {
+    super.initState();
+    _keyCtrl.text = appState.tmdbKey;
+    _apiProxyCtrl.text = cfg.apiProxy;
+    _imgProxyCtrl.text = cfg.imageProxy;
+  }
+
+  @override
+  void dispose() {
+    _keyCtrl.dispose();
+    _apiProxyCtrl.dispose();
+    _imgProxyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    await appState.saveTmdbConfig();
+    if (mounted) setState(() {});
+  }
+
+  Widget _card(List<Widget> children) => Container(
+    margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+    decoration: BoxDecoration(
+      color: const Color(0xFF1A1A1E),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(children: children),
+  );
+
+  Widget _label(String t) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: Text(t, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+    ),
+  );
+
+  Future<void> _testProxy() async {
+    setState(() {
+      _testing = true;
+      _testResult = '测试中…';
+    });
+    cfg.apiProxy = _apiProxyCtrl.text.trim();
+    cfg.imageProxy = _imgProxyCtrl.text.trim();
+    await _save();
+    final sw = Stopwatch()..start();
+    try {
+      final data = await Http.getJson(
+        '${TmdbApi.apiBase}/configuration?api_key=${appState.tmdbKey}',
+      );
+      final ok = data is Map && data['images'] != null;
+      setState(
+        () => _testResult = ok
+            ? '代理可用 · ${sw.elapsedMilliseconds}ms'
+            : '返回异常，检查地址/Key',
+      );
+    } catch (e) {
+      setState(() => _testResult = '测试失败：$e');
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = cfg.categories.where((c) => c['enabled'] == true).toList();
+    final disabled = cfg.categories.where((c) => c['enabled'] != true).toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('TMDB 配置')),
+      body: ListView(
+        padding: const EdgeInsets.only(top: 8, bottom: 40),
+        children: [
+          _card([
+            SwitchListTile(
+              title: const Text('启用 TMDB'),
+              subtitle: const Text('关闭后 TMDB 页与详情匹配停用'),
+              value: cfg.enabled,
+              onChanged: (v) {
+                cfg.enabled = v;
+                _save();
+              },
+            ),
+          ]),
+          _label('主页分类配置'),
+          _card([
+            ListTile(
+              title: const Text('顶部轮播数据源'),
+              trailing: DropdownButton<String>(
+                value: cfg.carouselSource,
+                underline: const SizedBox.shrink(),
+                items: [
+                  for (final d in kTmdbCategories)
+                    DropdownMenuItem(value: d.id, child: Text(d.name)),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  cfg.carouselSource = v;
+                  _save();
+                },
               ),
             ),
-            GridView.builder(
+            const Divider(height: 1),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '已启用分类（长按拖拽排序）',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ),
+            ),
+            ReorderableListView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                childAspectRatio: 0.55,
-                crossAxisSpacing: 8,
-                mainAxisSpacing: 14,
-              ),
-              itemCount: _items.length,
+              buildDefaultDragHandles: false,
+              itemCount: enabled.length,
+              onReorder: (oldIndex, newIndex) {
+                if (newIndex > oldIndex) newIndex--;
+                final item = enabled.removeAt(oldIndex);
+                enabled.insert(newIndex, item);
+                cfg.categories = [...enabled, ...disabled];
+                _save();
+              },
               itemBuilder: (_, i) {
-                final m = _items[i];
-                final p = m['poster_path'];
-                return PosterCard(
-                  vod: Vod(
-                    '${m['id']}',
-                    _title(m),
-                    p == null ? '' : 'https://image.tmdb.org/t/p/w342$p',
-                    '★ ${(m['vote_average'] as num? ?? 0).toStringAsFixed(1)}',
-                    '${m['release_date'] ?? m['first_air_date'] ?? ''}'
-                        .split('-')
-                        .first,
+                final c = enabled[i];
+                final def = tmdbDefOf('${c['id']}');
+                return ListTile(
+                  key: ValueKey('en-${c['id']}'),
+                  dense: true,
+                  leading: ReorderableDragStartListener(
+                    index: i,
+                    child: const Icon(Icons.drag_handle, color: Colors.grey),
                   ),
-                  onTap: () => _openTmdb(m),
+                  title: Text(def.name),
+                  subtitle: Wrap(
+                    spacing: 4,
+                    children: [
+                      for (final s in kTmdbStyles)
+                        ChoiceChip(
+                          label: Text(s, style: const TextStyle(fontSize: 10)),
+                          visualDensity: VisualDensity.compact,
+                          selected: c['style'] == s,
+                          onSelected: (_) {
+                            c['style'] = s;
+                            _save();
+                          },
+                        ),
+                    ],
+                  ),
+                  trailing: Switch(
+                    value: true,
+                    onChanged: (_) {
+                      c['enabled'] = false;
+                      cfg.categories = [
+                        ...enabled.where((e) => e != c),
+                        c,
+                        ...disabled,
+                      ];
+                      _save();
+                    },
+                  ),
                 );
               },
             ),
-          ],
-        ),
+            const Divider(height: 1),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '未启用分类',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ),
+            ),
+            for (final c in disabled)
+              ListTile(
+                dense: true,
+                title: Text(
+                  tmdbDefOf('${c['id']}').name,
+                  style: const TextStyle(color: Colors.grey),
+                ),
+                trailing: Switch(
+                  value: false,
+                  onChanged: (_) {
+                    c['enabled'] = true;
+                    cfg.categories = [
+                      ...enabled,
+                      c,
+                      ...disabled.where((e) => e != c),
+                    ];
+                    _save();
+                  },
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+              child: OutlinedButton(
+                onPressed: () {
+                  cfg.categories = TmdbConfig.defaultCategories();
+                  cfg.carouselSource = 'today_hot';
+                  _save();
+                },
+                child: const Text('恢复默认分类'),
+              ),
+            ),
+          ]),
+          _label('优选搜索站点（最多 3 个，优先搜索）'),
+          _card([
+            if (appState.sites.isEmpty)
+              const ListTile(
+                title: Text('站源未就绪', style: TextStyle(color: Colors.grey)),
+              )
+            else
+              for (final s in appState.sites)
+                CheckboxListTile(
+                  dense: true,
+                  title: Text(s.name),
+                  value: cfg.preferredSites.contains(s.key),
+                  onChanged: (v) {
+                    if (v == true) {
+                      if (cfg.preferredSites.length >= 3) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('最多选 3 个')),
+                        );
+                        return;
+                      }
+                      cfg.preferredSites.add(s.key);
+                    } else {
+                      cfg.preferredSites.remove(s.key);
+                    }
+                    _save();
+                  },
+                ),
+          ]),
+          _label('展示与匹配'),
+          _card([
+            ListTile(
+              title: const Text('海报展示样式'),
+              trailing: SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: '固定', label: Text('固定')),
+                  ButtonSegment(value: '随机', label: Text('随机')),
+                  ButtonSegment(value: '轮播', label: Text('轮播')),
+                ],
+                selected: {cfg.posterStyle},
+                onSelectionChanged: (v) {
+                  cfg.posterStyle = v.first;
+                  _save();
+                },
+              ),
+            ),
+            ListTile(
+              title: const Text('详情匹配等待时长'),
+              subtitle: Slider(
+                value: cfg.matchWaitSec,
+                min: 0,
+                max: 10,
+                divisions: 20,
+                label: '${cfg.matchWaitSec.toStringAsFixed(1)} 秒',
+                onChanged: (v) => setState(() => cfg.matchWaitSec = v),
+                onChangeEnd: (_) => _save(),
+              ),
+              trailing: Text('${cfg.matchWaitSec.toStringAsFixed(1)}s'),
+            ),
+            ListTile(
+              title: const Text('最大缓存条数'),
+              subtitle: Slider(
+                value: cfg.maxCache.toDouble(),
+                min: 20,
+                max: 500,
+                divisions: 24,
+                label: '${cfg.maxCache}',
+                onChanged: (v) => setState(() => cfg.maxCache = v.round()),
+                onChangeEnd: (_) => _save(),
+              ),
+              trailing: Text('${cfg.maxCache}'),
+            ),
+            ListTile(
+              title: const Text('缓存管理'),
+              subtitle: Text('当前缓存 ${TmdbApi.cacheCount} 条'),
+              trailing: OutlinedButton(
+                onPressed: () {
+                  TmdbApi.clearCache();
+                  setState(() {});
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(const SnackBar(content: Text('缓存已清理')));
+                },
+                child: const Text('清理'),
+              ),
+            ),
+          ]),
+          _label('API 与代理'),
+          _card([
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: TextField(
+                controller: _keyCtrl,
+                obscureText: true,
+                style: const TextStyle(fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'TMDB API Key',
+                  hintText: 'themoviedb.org 免费申请',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+              child: TextField(
+                controller: _apiProxyCtrl,
+                style: const TextStyle(fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'API 代理地址（留空直连）',
+                  hintText: 'https://api.themoviedb.org/3',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+              child: TextField(
+                controller: _imgProxyCtrl,
+                style: const TextStyle(fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: '图片代理地址（留空直连）',
+                  hintText: 'https://image.tmdb.org/t/p',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () async {
+                        appState.tmdbKey = _keyCtrl.text.trim();
+                        cfg.apiProxy = _apiProxyCtrl.text.trim();
+                        cfg.imageProxy = _imgProxyCtrl.text.trim();
+                        await appState.savePref('tmdbKey', appState.tmdbKey);
+                        TmdbApi.clearCache();
+                        await _save();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(
+                            context,
+                          ).showSnackBar(const SnackBar(content: Text('已保存')));
+                        }
+                      },
+                      child: const Text('保存'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _testing ? null : _testProxy,
+                      child: const Text('测试代理'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_testResult.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                child: Text(
+                  _testResult,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ),
+          ]),
+        ],
       ),
     );
   }
@@ -3767,7 +4673,7 @@ class TmdbDetailPage extends StatelessWidget {
         children: [
           if (b != null)
             Image.network(
-              'https://image.tmdb.org/t/p/w780$b',
+              TmdbApi.image('$b', 'w780'),
               height: 220,
               fit: BoxFit.cover,
               cacheWidth: 720,
@@ -3808,7 +4714,18 @@ class TmdbDetailPage extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (final s in appState.sites.take(12))
+                      for (final s in [
+                        ...appState.sites.where(
+                          (x) => appState.tmdbConfig.preferredSites.contains(
+                            x.key,
+                          ),
+                        ),
+                        ...appState.sites.where(
+                          (x) => !appState.tmdbConfig.preferredSites.contains(
+                            x.key,
+                          ),
+                        ),
+                      ].take(12))
                         OutlinedButton(
                           onPressed: () => Navigator.of(context).push(
                             MaterialPageRoute(
@@ -4651,33 +5568,14 @@ class _SettingsTabState extends State<SettingsTab> {
             ]),
             _groupLabel('TMDB'),
             _card([
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                child: TextField(
-                  controller: _tmdbCtrl,
-                  obscureText: true,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: 'TMDB 配置 · API Key',
-                    hintText: 'themoviedb.org 免费申请',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                child: FilledButton(
-                  onPressed: () async {
-                    appState.tmdbKey = _tmdbCtrl.text.trim();
-                    await appState.savePref('tmdbKey', appState.tmdbKey);
-                    appState.setStatus(
-                      appState.tmdbKey.isEmpty
-                          ? 'TMDB Key 已清除'
-                          : 'TMDB Key 已保存',
-                    );
-                  },
-                  child: const Text('保存 TMDB Key'),
+              _row(
+                Icons.movie_outlined,
+                'TMDB 配置',
+                appState.tmdbConfig.enabled
+                    ? '已启用 · ${appState.tmdbConfig.categories.where((c) => c['enabled'] == true).length} 个分类'
+                    : '已关闭',
+                () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const TmdbSettingsPage()),
                 ),
               ),
             ]),
