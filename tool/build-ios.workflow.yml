@@ -45,7 +45,7 @@ jobs:
           cd build/ios/iphoneos
           mkdir -p Payload
           cp -R Runner.app Payload/
-          chmod +x Payload/Runner.app/Runner Payload/Runner.app/Frameworks/*/* || true
+          find Payload/Runner.app -type f -exec chmod +x {} \; || true
           rm -rf Payload/Runner.app/Frameworks/Flutter.framework/Headers Payload/Runner.app/Frameworks/Flutter.framework/Modules
           ditto -c -k --keepParent Payload catpaw-shell-unsigned.ipa
           ls -lh catpaw-shell-unsigned.ipa
