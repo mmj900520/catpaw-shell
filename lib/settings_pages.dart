@@ -267,7 +267,9 @@ class _SettingsTabState extends State<SettingsTab> {
               setRow(
                 Icons.rss_feed,
                 '订阅管理',
-                activeSub.isEmpty ? '点开添加订阅' : '当前 ${activeSub['name']}',
+                activeSub.isEmpty
+                    ? '点开添加订阅'
+                    : '当前 ${activeSub['name']} · 共 ${appState.subscriptions.length} 个，可切换',
                 () => pushPage(context, const SubscriptionsPage()),
               ),
               setDivider(),
@@ -449,12 +451,21 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     appState.sourceUrl = '${sub['url']}';
     setState(() {});
     await appState.loadSource();
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      toast(
+        context,
+        appState.status.startsWith('就绪')
+            ? '已切换到「${sub['name']}」· ${appState.sites.length} 个站源'
+            : '切换未完成：${appState.status}',
+      );
+    }
   }
 
   Future<void> _addOrEdit([Map<String, dynamic>? sub]) async {
     final nameCtrl = TextEditingController(text: '${sub?['name'] ?? ''}');
     final urlCtrl = TextEditingController(text: '${sub?['url'] ?? ''}');
+    var activateAfter = sub == null;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -470,9 +481,21 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
               controller: urlCtrl,
               decoration: const InputDecoration(
                 labelText: '网络地址（index.js.md5）',
+                hintText: 'https://…/index.js.md5',
               ),
               keyboardType: TextInputType.url,
+              autocorrect: false,
             ),
+            if (sub == null)
+              StatefulBuilder(
+                builder: (ctx, setLocal) => CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('添加后立即激活切换'),
+                  value: activateAfter,
+                  onChanged: (v) =>
+                      setLocal(() => activateAfter = v ?? false),
+                ),
+              ),
           ],
         ),
         actions: [
@@ -493,15 +516,21 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       if (mounted) toast(context, '地址要以 http 开头');
       return;
     }
+    if (appState.subscriptions.any((e) => e['url'] == url && e != sub)) {
+      if (mounted) toast(context, '这个地址已经添加过了');
+      return;
+    }
+    Map<String, dynamic>? added;
     if (sub == null) {
-      appState.subscriptions.add({
+      added = {
         'name': nameCtrl.text.trim().isEmpty
             ? '订阅 ${appState.subscriptions.length + 1}'
             : nameCtrl.text.trim(),
         'url': url,
         'updated': 0,
         'active': false,
-      });
+      };
+      appState.subscriptions.add(added);
     } else {
       sub['name'] = nameCtrl.text.trim().isEmpty
           ? '${sub['name']}'
@@ -510,6 +539,10 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     }
     await _save();
     if (mounted) setState(() {});
+    if (added != null && activateAfter) {
+      await _activate(added);
+      return;
+    }
     // 改的是当前激活订阅的地址：直接按新地址重载。
     if (sub != null && sub['active'] == true) {
       appState.sourceUrl = url;
@@ -522,7 +555,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('订阅'),
+        title: const Text('订阅管理'),
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
@@ -647,10 +680,18 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
               ),
               ),
             ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 10),
+            child: FilledButton.icon(
+              onPressed: () => _addOrEdit(),
+              icon: const Icon(Icons.add),
+              label: const Text('添加订阅'),
+            ),
+          ),
           const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
-              '点一条订阅即激活并重新加载；已激活的再点一次是检查更新。',
+              '可以添加多个订阅源，点一条即激活切换并重新加载站源；已激活的再点一次是检查更新。每个订阅的源包单独缓存，切回不用重下。',
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ),
@@ -883,6 +924,10 @@ class _LiveSettingsPageState extends State<LiveSettingsPage> {
     final url = urlCtrl.text.trim();
     if (!url.startsWith('http')) {
       if (mounted) toast(context, '地址要以 http 开头');
+      return;
+    }
+    if (appState.subscriptions.any((e) => e['url'] == url && e != sub)) {
+      if (mounted) toast(context, '这个地址已经添加过了');
       return;
     }
     final src = <String, dynamic>{

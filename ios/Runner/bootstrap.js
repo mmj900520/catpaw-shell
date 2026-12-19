@@ -31,6 +31,18 @@ const restartFile = path.join(dataDir, 'restart.request');
 let bundle = null;
 let starting = false;
 let lastRestartAt = 0;
+let loadedBundleDir = '';
+let loadedBundleMtime = 0;
+// Dart writes the active subscription's bundle dir here before a restart,
+// so switching subscriptions really loads the other package.
+const bundlePathFile = path.join(dataDir, 'bundle-path.txt');
+function activeBundleDir() {
+  try {
+    const v = fs.readFileSync(bundlePathFile, 'utf8').trim();
+    if (v && fs.existsSync(path.join(v, 'index.js'))) return v;
+  } catch (e) {}
+  return bundleDir;
+}
 
 globalThis.catServerFactory = (handle) => {
   const server = http.createServer((req, res) => handle(req, res));
@@ -68,7 +80,21 @@ async function startBundle() {
   if (starting) return;
   starting = true;
   try {
-    const configPath = path.join(bundleDir, 'index.config.js');
+    const dir = activeBundleDir();
+    const indexPath = path.join(dir, 'index.js');
+    let mtime = 0;
+    try { mtime = fs.statSync(indexPath).mtimeMs; } catch (e) {}
+    if (bundle && (dir !== loadedBundleDir || mtime !== loadedBundleMtime)) {
+      // Subscription switched or package updated: drop cached modules
+      // from both bundle dirs so the new package actually loads.
+      for (const k of Object.keys(require.cache)) {
+        if (k.startsWith(dir) || (loadedBundleDir && k.startsWith(loadedBundleDir))) {
+          delete require.cache[k];
+        }
+      }
+      bundle = null;
+    }
+    const configPath = path.join(dir, 'index.config.js');
     let config = {};
     try {
       delete require.cache[require.resolve(configPath)];
@@ -77,7 +103,11 @@ async function startBundle() {
     } catch (e) {
       console.error('[shell] config load failed, using {}', e && e.message);
     }
-    if (!bundle) bundle = require(path.join(bundleDir, 'index.js'));
+    if (!bundle) {
+      bundle = require(indexPath);
+      loadedBundleDir = dir;
+      loadedBundleMtime = mtime;
+    }
     if (!bundle || typeof bundle.start !== 'function') {
       throw new Error('bundle does not export start()');
     }

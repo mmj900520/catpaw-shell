@@ -180,6 +180,8 @@ class NodeEngine {
     return url;
   }
 
+  static bool get started => _started;
+
   static Future<String> start(String data, String bundle) async {
     dataDir = data;
     bundleDir = bundle;
@@ -559,9 +561,9 @@ class AppState extends ChangeNotifier {
       // 已有订阅列表：升级覆盖安装不得覆盖/清空/改名/改激活项。
       var changed = false;
       // 设置重做时自动生成的单条默认订阅，恢复为小蛋源 raw 激活。
+      // 用户自己改过名称/地址的不动（升级不覆盖已有数据）。
       if (subscriptions.length == 1 &&
-          (subscriptions.first['name'] == '我的配置' ||
-              subscriptions.first['name'] == kDefaultSourceName)) {
+          subscriptions.first['name'] == '我的配置') {
         final only = subscriptions.first;
         if (only['name'] != kDefaultSourceName ||
             only['url'] != kDefaultSourceUrl ||
@@ -572,16 +574,7 @@ class AppState extends ChangeNotifier {
           changed = true;
         }
       }
-      // 缺默认源时只追加一条（不激活、不动现有顺序和激活项）。
-      if (!subscriptions.any((e) => e['url'] == kDefaultSourceUrl)) {
-        subscriptions.add({
-          'name': kDefaultSourceName,
-          'url': kDefaultSourceUrl,
-          'updated': 0,
-          'active': false,
-        });
-        changed = true;
-      }
+      // 不自动追加默认源：用户删掉的订阅升级后不复活。
       // 没有激活项时才补激活（优先与已存地址一致的那条）。
       if (!subscriptions.any((e) => e['active'] == true)) {
         final pick = subscriptions.firstWhere(
@@ -667,14 +660,28 @@ class AppState extends ChangeNotifier {
     try {
       await savePref('sourceUrl', sourceUrl);
       final docs = await getApplicationDocumentsDirectory();
-      final bundleDir = Directory('${docs.path}/catpaw/bundle');
+      // 每个订阅一个包目录，切换订阅互不覆盖、切回不用重下。
+      final subKey = md5.convert(utf8.encode(sourceUrl)).toString();
+      final bundleDir = Directory('${docs.path}/catpaw/bundles/$subKey');
+      final legacyDir = Directory('${docs.path}/catpaw/bundle');
       final dataDir = Directory('${docs.path}/catpaw/data');
       await bundleDir.create(recursive: true);
       await dataDir.create(recursive: true);
+      // 旧版单包目录迁移：默认源直接搬过来，免重下。
+      if (sourceUrl == kDefaultSourceUrl &&
+          !await File('${bundleDir.path}/index.js').exists() &&
+          await File('${legacyDir.path}/index.js').exists()) {
+        for (final name in ['index.js', 'index.config.js']) {
+          final src = File('${legacyDir.path}/$name');
+          if (await src.exists()) await src.copy('${bundleDir.path}/$name');
+        }
+      }
+      final bundleChanged = NodeEngine.bundleDir != bundleDir.path;
       final indexFile = File('${bundleDir.path}/index.js');
       final configFile = File('${bundleDir.path}/index.config.js');
 
       setStatus('检查源更新…');
+      var downloaded = false;
       try {
         final md5Text = utf8
             .decode(await Http.getBytes(sourceUrl))
@@ -702,6 +709,7 @@ class AppState extends ChangeNotifier {
             throw const HttpException('源包 MD5 校验失败');
           }
           await indexFile.writeAsBytes(jsBytes, flush: true);
+          downloaded = true;
           final cfgBase = base.replaceAll(
             RegExp(r'index\.js$'),
             'index.config.js',
@@ -721,7 +729,19 @@ class AppState extends ChangeNotifier {
       }
 
       setStatus('启动 Node 引擎…');
+      // 告诉 bootstrap 当前激活订阅的包目录（切换订阅靠它换包）。
+      await File(
+        '${dataDir.path}/bundle-path.txt',
+      ).writeAsString(bundleDir.path, flush: true);
+      final wasRunning = NodeEngine.started;
       await NodeEngine.start(dataDir.path, bundleDir.path);
+      if (wasRunning && (bundleChanged || downloaded)) {
+        // Node 已在跑旧包：写重启标记，bootstrap 清缓存换新包。
+        setStatus('切换源包…');
+        Http.resetClient();
+        await NodeEngine.requestRestart();
+        await Future<void>.delayed(const Duration(seconds: 4));
+      }
       setStatus('等待源服务就绪…');
       Map<String, dynamic>? config;
       for (var i = 0; i < 60; i++) {
