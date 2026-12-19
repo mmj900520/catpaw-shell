@@ -17,6 +17,7 @@ part 'settings_pages.dart';
 
 const String kDefaultSourceUrl =
     'https://raw.githubusercontent.com/mmj900520/catpaw-uzn/refs/heads/main/dist/index.js.md5';
+const String kDefaultSourceName = '小蛋源';
 const int kNodePort = 9978;
 
 /// 本地 Node 服务地址。端口是动态的：服务重启后可能换端口，
@@ -528,9 +529,47 @@ class AppState extends ChangeNotifier {
     }
     subscriptions = _decodeList(p.getString('subscriptions'));
     if (subscriptions.isEmpty) {
+      // 首次打开：预置默认订阅并激活，直接加载。
       subscriptions = [
-        {'name': '我的配置', 'url': sourceUrl, 'updated': 0, 'active': true},
+        {
+          'name': kDefaultSourceName,
+          'url': kDefaultSourceUrl,
+          'updated': 0,
+          'active': true,
+        },
       ];
+      sourceUrl = kDefaultSourceUrl;
+      await savePref('subscriptions', jsonEncode(subscriptions));
+      await savePref('sourceUrl', sourceUrl);
+    } else {
+      // 旧版默认订阅改名；保证恰好一条激活且与 sourceUrl 一致。
+      var changed = false;
+      for (final sub in subscriptions) {
+        if (sub['url'] == kDefaultSourceUrl && sub['name'] == '我的配置') {
+          sub['name'] = kDefaultSourceName;
+          changed = true;
+        }
+      }
+      final actives = subscriptions.where((e) => e['active'] == true).toList();
+      if (actives.length != 1) {
+        final pick = subscriptions.firstWhere(
+          (e) => e['url'] == sourceUrl,
+          orElse: () => subscriptions.first,
+        );
+        for (final e in subscriptions) {
+          e['active'] = identical(e, pick);
+        }
+        changed = true;
+      }
+      final activeUrl =
+          '${subscriptions.firstWhere((e) => e['active'] == true)['url']}';
+      if (activeUrl != sourceUrl) {
+        sourceUrl = activeUrl;
+        await savePref('sourceUrl', sourceUrl);
+      }
+      if (changed) {
+        await savePref('subscriptions', jsonEncode(subscriptions));
+      }
     }
     liveSources = _decodeList(p.getString('liveSources'));
     mediaServers = _decodeList(p.getString('mediaServers'));

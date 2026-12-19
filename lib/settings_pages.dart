@@ -267,7 +267,7 @@ class _SettingsTabState extends State<SettingsTab> {
               setRow(
                 Icons.rss_feed,
                 '订阅管理',
-                '管理订阅源与自动更新${activeSub.isEmpty ? '' : ' · 当前 ${activeSub['name']}'}',
+                activeSub.isEmpty ? '点开添加订阅' : '当前 ${activeSub['name']}',
                 () => pushPage(context, const SubscriptionsPage()),
               ),
               setDivider(),
@@ -431,8 +431,6 @@ class SubscriptionsPage extends StatefulWidget {
 }
 
 class _SubscriptionsPageState extends State<SubscriptionsPage> {
-  bool _editing = false;
-
   Future<void> _save() =>
       appState.saveNamedList('subscriptions', appState.subscriptions);
 
@@ -498,11 +496,19 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         'active': false,
       });
     } else {
-      sub['name'] = nameCtrl.text.trim();
+      sub['name'] = nameCtrl.text.trim().isEmpty
+          ? '${sub['name']}'
+          : nameCtrl.text.trim();
       sub['url'] = url;
     }
     await _save();
     if (mounted) setState(() {});
+    // 改的是当前激活订阅的地址：直接按新地址重载。
+    if (sub != null && sub['active'] == true) {
+      appState.sourceUrl = url;
+      await appState.loadSource();
+      if (mounted) setState(() {});
+    }
   }
 
   @override
@@ -511,10 +517,6 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       appBar: AppBar(
         title: const Text('订阅'),
         actions: [
-          TextButton(
-            onPressed: () => setState(() => _editing = !_editing),
-            child: Text(_editing ? '完成' : '编辑'),
-          ),
           IconButton(
             icon: const Icon(Icons.add),
             onPressed: () => _addOrEdit(),
@@ -525,7 +527,9 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 40),
         children: [
           for (final sub in appState.subscriptions)
-            Container(
+            GestureDetector(
+              onTap: appState.busy ? null : () => _activate(sub),
+              child: Container(
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
               decoration: BoxDecoration(
@@ -582,44 +586,64 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                       ],
                     ),
                   ),
-                  if (_editing) ...[
-                    IconButton(
-                      icon: const Icon(Icons.edit_outlined, size: 20),
-                      onPressed: () => _addOrEdit(sub),
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.delete_outline,
-                        size: 20,
-                        color: Colors.redAccent,
+                  if (sub['active'] == true)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 2),
+                      child: Text(
+                        appState.busy ? '更新中' : '已激活',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF2F7CF6),
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                      onPressed: () async {
-                        if (sub['active'] == true) {
-                          toast(context, '当前激活的订阅不能删，先激活别的');
-                          return;
-                        }
-                        appState.subscriptions.remove(sub);
-                        await _save();
-                        setState(() {});
-                      },
                     ),
-                  ] else if (sub['active'] == true)
-                    FilledButton(
-                      onPressed: appState.busy ? null : () => _activate(sub),
-                      child: Text(appState.busy ? '更新中' : '已激活'),
-                    )
-                  else
-                    OutlinedButton(
-                      onPressed: appState.busy ? null : () => _activate(sub),
-                      child: const Text('激活'),
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, size: 20),
+                    onPressed: () => _addOrEdit(sub),
+                  ),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: 20,
+                      color: Colors.redAccent,
                     ),
+                    onPressed: () async {
+                      if (sub['active'] == true) {
+                        toast(context, '当前激活的订阅不能删，先激活别的');
+                        return;
+                      }
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('删除订阅'),
+                          content: Text('确定删除「${sub['name']}」？'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('取消'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('删除'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return;
+                      appState.subscriptions.remove(sub);
+                      await _save();
+                      setState(() {});
+                    },
+                  ),
                 ],
+              ),
               ),
             ),
           const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
-              '激活即切换订阅地址并重新加载；已激活的再点一次是检查更新。',
+              '点一条订阅即激活并重新加载；已激活的再点一次是检查更新。',
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ),
