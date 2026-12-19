@@ -274,6 +274,22 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               setDivider(),
               setRow(
+                Icons.public,
+                '源包功能',
+                activeSub.isEmpty
+                    ? '当前订阅包的通用配置/AI助手/Cookie备份'
+                    : '随当前订阅「${activeSub['name']}」走 · 通用配置/AI助手/Cookie备份',
+                () async {
+                  await appState.ensureService();
+                  if (!context.mounted) return;
+                  final url = appState.homePageUrl.isNotEmpty
+                      ? appState.homePageUrl
+                      : NodeEngine.normalize('$kBase/homepage');
+                  pushPage(context, WebPage(title: '源包功能', url: url));
+                },
+              ),
+              setDivider(),
+              setRow(
                 Icons.live_tv_outlined,
                 '直播',
                 '直播源与全局 EPG、屏蔽分类 · ${appState.liveSources.length} 个源',
