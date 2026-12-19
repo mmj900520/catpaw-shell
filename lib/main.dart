@@ -4025,6 +4025,10 @@ class _PlayerPageState extends State<PlayerPage> {
         },
         onLongPressStart: (d) {
           if (_locked) return;
+          // 右边长按才进入倍速调节
+          if (d.globalPosition.dx < MediaQuery.of(context).size.width / 2) {
+            return;
+          }
           _rateBeforeLongPress = _rate;
           _longPressStartY = d.globalPosition.dy;
           setState(() => _rate = 3.0);
@@ -4044,8 +4048,10 @@ class _PlayerPageState extends State<PlayerPage> {
         },
         onLongPressEnd: (d) {
           if (_locked) return;
-          setState(() => _rate = _rateBeforeLongPress);
-          _player.setRate(_rateBeforeLongPress);
+          if (!cfgBool('longPressKeepRate', false)) {
+            setState(() => _rate = _rateBeforeLongPress);
+            _player.setRate(_rateBeforeLongPress);
+          }
           _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 3.5);
         },
         child: Stack(

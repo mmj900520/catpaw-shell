@@ -2519,7 +2519,7 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
             setDivider(),
             setSwitch(
               '画中画',
-              '内核未开放，暂为配置项',
+              '播放页点画中画按钮启动',
               cfgBool('pip', false),
               (v) => _set('pip', v),
             ),
