@@ -375,12 +375,14 @@ class Site {
   final String name;
   final int type;
   final String api;
-  Site(this.key, this.name, this.type, this.api);
+  final String ext;
+  Site(this.key, this.name, this.type, this.api, [this.ext = '']);
   factory Site.fromJson(Map<String, dynamic> j) => Site(
     '${j['key'] ?? ''}',
     '${j['name'] ?? j['key'] ?? ''}',
     (j['type'] as num?)?.toInt() ?? 3,
     '${j['api'] ?? ''}',
+    '${j['ext'] ?? ''}',
   );
   String get apiBase => NodeEngine.normalize(api);
 }
@@ -398,6 +400,86 @@ class Vod {
     '${j['vod_pic'] ?? ''}',
     '${j['vod_remarks'] ?? ''}',
     '${j['vod_year'] ?? ''}',
+  );
+}
+
+
+/// webpage/配置中心类站：点站/卡片直接 WebView 打开，不进详情页。
+bool isWebpageSite(Site s) {
+  final n = s.name;
+  return s.type == 7 ||
+      s.api.contains('webpage') ||
+      n.contains('配置中心') ||
+      n.contains('通用配置') ||
+      n.contains('AI助手') ||
+      n.contains('Cookie备份');
+}
+
+bool isWebpageCard(Site s, Vod v) {
+  if (isWebpageSite(s)) return true;
+  final n = v.name;
+  return n.contains('配置中心') ||
+      n.contains('通用配置') ||
+      n.contains('AI助手') ||
+      n.contains('Cookie备份') ||
+      n.contains('弹幕服务') ||
+      v.id.contains('/website') ||
+      v.id.contains('homepage');
+}
+
+String webpageUrlFor(Site s, [Vod? v]) {
+  final name = v?.name ?? s.name;
+  if (name.contains('AI助手')) return '$kBase/merged/ai-settings';
+  if (name.contains('Cookie备份')) return '$kBase/merged/cookie-backup';
+  if (v != null && v.id.startsWith('http')) return NodeEngine.normalize(v.id);
+  if (s.ext.startsWith('http')) return NodeEngine.normalize(s.ext);
+  if (s.api.startsWith('http') && s.type == 7) {
+    return NodeEngine.normalize(s.api);
+  }
+  // 配置中心/通用配置/弹幕服务等默认打开源包配置页
+  return '$kBase/website';
+}
+
+/// 分类名/备注里混入的本地地址行不显示。
+String cleanLabel(String t) {
+  if (t.contains('127.0.0.1') || t.contains('localhost')) return '配置';
+  if (RegExp(r'^https?://\d+\.\d+\.\d+\.\d+').hasMatch(t.trim())) return '配置';
+  return t;
+}
+
+class WebPage extends StatefulWidget {
+  final String title;
+  final String url;
+  const WebPage({super.key, required this.title, required this.url});
+  @override
+  State<WebPage> createState() => _WebPageState();
+}
+
+class _WebPageState extends State<WebPage> {
+  late final WebViewController _web = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..loadRequest(Uri.parse(NodeEngine.normalize(widget.url)));
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _web.reload),
+        ],
+      ),
+      body: WebViewWidget(controller: _web),
+    );
+  }
+}
+
+void openWebpage(BuildContext context, Site s, [Vod? v]) {
+  Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) =>
+          WebPage(title: v?.name ?? s.name, url: webpageUrlFor(s, v)),
+    ),
   );
 }
 
@@ -703,8 +785,28 @@ class AppState extends ChangeNotifier {
       final bundleDir = Directory('${docs.path}/catpaw/bundles/$subKey');
       final legacyDir = Directory('${docs.path}/catpaw/bundle');
       final dataDir = Directory('${docs.path}/catpaw/data');
+      // Cookie/token 随订阅同步：每个订阅独立数据目录，
+      // 切换订阅同步切换数据，切回恢复各自登录态。
+      final subDataDir = Directory('${docs.path}/catpaw/data/$subKey');
       await bundleDir.create(recursive: true);
       await dataDir.create(recursive: true);
+      await subDataDir.create(recursive: true);
+      // 旧版共享数据迁移到默认源目录（只复制不删，免丢登录态）。
+      if (sourceUrl == kDefaultSourceUrl) {
+        await for (final e in dataDir.list()) {
+          if (e is File) {
+            final name = e.path.split('/').last;
+            if (['port.txt', 'restart.request', 'bundle-path.txt',
+                    'data-path.txt', 'node-error.txt'].contains(name)) {
+              continue;
+            }
+            final dst = File('${subDataDir.path}/$name');
+            if (!await dst.exists()) {
+              try { await e.copy(dst.path); } catch (_) {}
+            }
+          }
+        }
+      }
       // 旧版单包目录迁移：默认源直接搬过来，免重下。
       if (sourceUrl == kDefaultSourceUrl &&
           !await File('${bundleDir.path}/index.js').exists() &&
@@ -771,6 +873,9 @@ class AppState extends ChangeNotifier {
       await File(
         '${dataDir.path}/bundle-path.txt',
       ).writeAsString(bundleDir.path, flush: true);
+      await File(
+        '${dataDir.path}/data-path.txt',
+      ).writeAsString(subDataDir.path, flush: true);
       final wasRunning = NodeEngine.started;
       await NodeEngine.start(dataDir.path, bundleDir.path);
       if (wasRunning && (bundleChanged || downloaded)) {
@@ -1080,7 +1185,7 @@ class _HomeTabState extends State<HomeTab> {
           if (c is Map) {
             classes.add({
               'id': '${c['type_id'] ?? ''}',
-              'name': '${c['type_name'] ?? ''}',
+              'name': cleanLabel('${c['type_name'] ?? ''}'),
             });
           }
         }
@@ -1242,7 +1347,13 @@ class _HomeTabState extends State<HomeTab> {
                     PopupMenuButton<Site>(
                       color: const Color(0xFF1C1C22),
                       offset: const Offset(0, 38),
-                      onSelected: _selectSite,
+                      onSelected: (st) {
+                        if (isWebpageSite(st)) {
+                          openWebpage(context, st);
+                        } else {
+                          _selectSite(st);
+                        }
+                      },
                       itemBuilder: (_) => [
                         for (final st in sites)
                           PopupMenuItem(
@@ -1460,6 +1571,10 @@ class _HomeTabState extends State<HomeTab> {
                         vod: _sorted[i],
                         onTap: () {
                           if (_site == null) return;
+                          if (isWebpageCard(_site!, _sorted[i])) {
+                            openWebpage(context, _site!, _sorted[i]);
+                            return;
+                          }
                           Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) =>
@@ -1568,7 +1683,7 @@ class PosterCard extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            vod.remarks,
+                            cleanLabel(vod.remarks) == '配置' ? '' : vod.remarks,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 10.5),

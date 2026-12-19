@@ -36,6 +36,17 @@ let loadedBundleMtime = 0;
 // Dart writes the active subscription's bundle dir here before a restart,
 // so switching subscriptions really loads the other package.
 const bundlePathFile = path.join(dataDir, 'bundle-path.txt');
+// Cookie/token 随订阅同步：Dart 写当前订阅独立数据目录，
+// 启动/重启时切 cwd 与 NODE_PATH，切回恢复各自登录态。
+const dataPathFile = path.join(dataDir, 'data-path.txt');
+let loadedDataDir = '';
+function activeDataDir() {
+  try {
+    const v = fs.readFileSync(dataPathFile, 'utf8').trim();
+    if (v) { fs.mkdirSync(v, { recursive: true }); return v; }
+  } catch (e) {}
+  return dataDir;
+}
 function activeBundleDir() {
   try {
     const v = fs.readFileSync(bundlePathFile, 'utf8').trim();
@@ -81,10 +92,17 @@ async function startBundle() {
   starting = true;
   try {
     const dir = activeBundleDir();
+    const subData = activeDataDir();
+    const dataChanged = loadedDataDir !== '' && subData !== loadedDataDir;
+    if (subData !== loadedDataDir) {
+      process.env.NODE_PATH = subData;
+      try { process.chdir(subData); } catch (e) {}
+      loadedDataDir = subData;
+    }
     const indexPath = path.join(dir, 'index.js');
     let mtime = 0;
     try { mtime = fs.statSync(indexPath).mtimeMs; } catch (e) {}
-    if (bundle && (dir !== loadedBundleDir || mtime !== loadedBundleMtime)) {
+    if (bundle && (dir !== loadedBundleDir || mtime !== loadedBundleMtime || dataChanged)) {
       // Subscription switched or package updated: drop cached modules
       // from both bundle dirs so the new package actually loads.
       for (const k of Object.keys(require.cache)) {
