@@ -160,8 +160,19 @@ class NodeEngine {
 
   static bool isLocalUrl(String url) {
     final u = Uri.tryParse(url);
-    return u != null &&
-        (u.host == '127.0.0.1' || u.host == 'localhost' || u.host == '::1');
+    if (u == null) return false;
+    if (u.host == '127.0.0.1' || u.host == 'localhost' || u.host == '::1') {
+      return true;
+    }
+    // 源包网页（通用配置/弹幕/AI助手等）常把地址写成局域网 IP，
+    // 在壳子 WebView 里直连会失败空白，统一视为本地服务改写。
+    final m = RegExp(r'^(\d+)\.(\d+)\.\d+\.\d+$').firstMatch(u.host);
+    if (m == null) return false;
+    final a = int.parse(m.group(1)!);
+    final b = int.parse(m.group(2)!);
+    return a == 10 ||
+        (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168);
   }
 
   /// 把本地地址统一改写到当前端口；相对路径补上 base。
@@ -4571,20 +4582,113 @@ class WebPage extends StatefulWidget {
 
 class _WebPageState extends State<WebPage> {
   late final WebViewController _ctrl;
+  bool _loading = true;
+  String _error = '';
+
+  String get _url => NodeEngine.normalize(widget.url);
 
   @override
   void initState() {
     super.initState();
     _ctrl = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..loadRequest(Uri.parse(widget.url));
+      ..setBackgroundColor(const Color(0xFF101014))
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (req) {
+            // 页内跳转到局域网/旧端口地址时改写到当前本地服务，
+            // 否则弹幕/通用配置等按钮点开空白。
+            final fixed = NodeEngine.normalize(req.url);
+            if (fixed != req.url) {
+              _ctrl.loadRequest(Uri.parse(fixed));
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+          onPageStarted: (_) {
+            if (mounted) {
+              setState(() {
+                _loading = true;
+                _error = '';
+              });
+            }
+          },
+          onPageFinished: (_) {
+            if (mounted) setState(() => _loading = false);
+          },
+          onWebResourceError: (e) {
+            if (e.isForMainFrame != true) return;
+            if (mounted) {
+              setState(() {
+                _loading = false;
+                _error = e.description;
+              });
+            }
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(_url));
+  }
+
+  Future<void> _reload() async {
+    await appState.ensureService();
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    await _ctrl.loadRequest(Uri.parse(_url));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
-      body: WebViewWidget(controller: _ctrl),
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: '刷新',
+            onPressed: _reload,
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          WebViewWidget(controller: _ctrl),
+          if (_loading)
+            const Center(child: CircularProgressIndicator()),
+          if (_error.isNotEmpty && !_loading)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.cloud_off_outlined,
+                      size: 44,
+                      color: Colors.grey,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('页面加载失败'),
+                    const SizedBox(height: 6),
+                    Text(
+                      _error,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: _reload,
+                      child: const Text('恢复服务并重试'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
