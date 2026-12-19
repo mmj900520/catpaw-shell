@@ -1088,15 +1088,11 @@ class _HomeTabState extends State<HomeTab> {
                     ),
                   const Spacer(),
                   InkWell(
-                    onTap: site == null
-                        ? null
-                        : () async {
-                            final wd = await showSearch<String?>(
-                              context: context,
-                              delegate: _SimpleSearchDelegate(),
-                            );
-                            if (wd != null) _search(wd);
-                          },
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const AggregateSearchPage(),
+                      ),
+                    ),
                     borderRadius: BorderRadius.circular(20),
                     child: Container(
                       width: 44,
@@ -2301,6 +2297,15 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _seeking = false;
   int _skipIntro = 0;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
+  // 卡顿自动换线
+  bool _autoSwitch = true;
+  bool _autoSwitching = false;
+  final Set<String> _triedFlags = {};
+  DateTime? _bufferingSince;
+  Duration _lastPos = Duration.zero;
+  DateTime _lastPosAdvance = DateTime.now();
+  StreamSubscription<bool>? _bufSub;
+  StreamSubscription<Duration>? _posSub;
 
   List<Episode> get _eps => widget.lines[_flag] ?? const [];
   Episode? get _curEp =>
@@ -2401,6 +2406,7 @@ class _PlayerPageState extends State<PlayerPage> {
   Future<void> _loadPrefs() async {
     final p = await SharedPreferences.getInstance();
     _skipIntro = p.getInt('skipIntro:${widget.title}') ?? 0;
+    _autoSwitch = p.getBool('playerAutoSwitch') ?? true;
     _hwdec = p.getBool('playerHwdec') ?? true;
     _fitMode = p.getInt('playerFit') ?? 0;
     if (mounted) setState(() {});
@@ -2442,6 +2448,16 @@ class _PlayerPageState extends State<PlayerPage> {
       }
     } catch (_) {}
     if (changed) setState(() {});
+    // 卡顿检测：缓冲中且进度 12 秒没推进 -> 自动换线
+    final since = _bufferingSince;
+    if (_autoSwitch &&
+        since != null &&
+        _player.state.playing &&
+        DateTime.now().difference(since) > const Duration(seconds: 12) &&
+        DateTime.now().difference(_lastPosAdvance) >
+            const Duration(seconds: 12)) {
+      _maybeAutoSwitch('缓冲卡顿');
+    }
     // 进度落盘（5 秒节流）
     final now = DateTime.now();
     if (widget.onProgress != null &&
@@ -2473,6 +2489,18 @@ class _PlayerPageState extends State<PlayerPage> {
     _hdrController = HdrVideoController(_player);
     _errSub = _player.stream.error.listen((e) {
       if (mounted) setState(() => _error = e);
+      if (e.isNotEmpty) _maybeAutoSwitch('播放出错');
+    });
+    _bufSub = _player.stream.buffering.listen((b) {
+      _bufferingSince = b ? (_bufferingSince ?? DateTime.now()) : null;
+    });
+    _posSub = _player.stream.position.listen((pos) {
+      if (pos > _lastPos + const Duration(milliseconds: 500)) {
+        _lastPos = pos;
+        _lastPosAdvance = DateTime.now();
+      } else if (pos < _lastPos - const Duration(seconds: 2)) {
+        _lastPos = pos;
+      }
     });
     _currentUrl = widget.url;
     _headers = widget.headers;
@@ -2511,6 +2539,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _badgeTimer?.cancel();
     _clockTimer?.cancel();
     _errSub?.cancel();
+    _bufSub?.cancel();
+    _posSub?.cancel();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _hdrController.detach().whenComplete(() => _player.dispose());
@@ -2601,7 +2631,12 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   // ---------- 切集 / 线路 ----------
-  Future<void> _switchEpisode(String flag, int index) async {
+  Future<void> _switchEpisode(
+    String flag,
+    int index, {
+    Duration? start,
+    bool auto = false,
+  }) async {
     final eps = widget.lines[flag] ?? const <Episode>[];
     if (index < 0 || index >= eps.length) return;
     final ep = eps[index];
@@ -2624,14 +2659,51 @@ class _PlayerPageState extends State<PlayerPage> {
         _headers = src.headers;
         _qualities = src.qualities;
       });
+      _bufferingSince = null;
+      _lastPosAdvance = DateTime.now();
       _open(
         src.qualities.isNotEmpty ? src.qualities.first.$1 : '原画',
         src.url,
-        start: _skipIntro > 0 ? Duration(seconds: _skipIntro) : null,
+        start:
+            start ??
+            (_skipIntro > 0 ? Duration(seconds: _skipIntro) : null),
       );
-      widget.onProgress?.call(Duration.zero, Duration.zero, ep);
+      if (!auto) {
+        _triedFlags.clear();
+        widget.onProgress?.call(Duration.zero, Duration.zero, ep);
+      }
     } catch (e) {
       _toast('切集失败：$e');
+    }
+  }
+
+  /// 卡顿/出错自动切下一条未试过的线路，续播同集同进度。
+  Future<void> _maybeAutoSwitch(String reason) async {
+    if (!_autoSwitch || _autoSwitching || !mounted) return;
+    if (widget.lines.length <= 1 || widget.resolveEpisode == null) return;
+    _triedFlags.add(_flag);
+    final candidates = widget.lines.keys
+        .where((f) => !_triedFlags.contains(f))
+        .toList();
+    if (candidates.isEmpty) {
+      _toast('所有线路都试过了，仍卡顿可手动选集/换画质');
+      return;
+    }
+    final next = candidates.first;
+    final eps = widget.lines[next] ?? const <Episode>[];
+    if (eps.isEmpty) return;
+    // 同集匹配：先按集名，再按序号
+    var idx = eps.indexWhere((e) => e.name == _epName);
+    if (idx < 0) idx = _epIndex.clamp(0, eps.length - 1);
+    final pos = _player.state.position;
+    _autoSwitching = true;
+    _toast('$reason，自动切换到「$next」线路…');
+    try {
+      await _switchEpisode(next, idx, start: pos, auto: true);
+    } finally {
+      _autoSwitching = false;
+      _bufferingSince = null;
+      _lastPosAdvance = DateTime.now();
     }
   }
 
@@ -2868,6 +2940,19 @@ class _PlayerPageState extends State<PlayerPage> {
                         _currentUrl,
                         start: _player.state.position,
                       );
+                    },
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    secondary: const Icon(Icons.swap_horiz),
+                    title: const Text('卡顿自动换线'),
+                    subtitle: const Text('缓冲超时自动切下一条线路续播'),
+                    value: _autoSwitch,
+                    onChanged: (v) async {
+                      setSheet(() => _autoSwitch = v);
+                      setState(() => _autoSwitch = v);
+                      final p = await SharedPreferences.getInstance();
+                      await p.setBool('playerAutoSwitch', v);
                     },
                   ),
                   const Padding(
@@ -4768,6 +4853,332 @@ class TmdbDetailPage extends StatelessWidget {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+
+// ---------------- 聚合搜索 ----------------
+class AggregateSearchPage extends StatefulWidget {
+  final String initialKeyword;
+  const AggregateSearchPage({super.key, this.initialKeyword = ''});
+  @override
+  State<AggregateSearchPage> createState() => _AggregateSearchPageState();
+}
+
+class _AggregateSearchPageState extends State<AggregateSearchPage> {
+  final _ctrl = TextEditingController();
+  List<String> _history = [];
+  // 站名 -> 结果（按到达顺序）
+  final Map<String, List<(Site, Vod)>> _groups = {};
+  bool _searching = false;
+  bool _merged = false;
+  int _done = 0;
+  int _total = 0;
+  int _skipped = 0;
+  int _seq = 0;
+  String _keyword = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl.text = widget.initialKeyword;
+    _loadHistory();
+    if (widget.initialKeyword.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _run(widget.initialKeyword),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _seq++;
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadHistory() async {
+    final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() => _history = p.getStringList('searchHistory') ?? []);
+  }
+
+  Future<void> _saveHistory(String wd) async {
+    final list = [wd, ..._history.where((e) => e != wd)].take(20).toList();
+    if (mounted) setState(() => _history = list);
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('searchHistory', list);
+  }
+
+  Future<void> _clearHistory() async {
+    setState(() => _history = []);
+    final p = await SharedPreferences.getInstance();
+    await p.remove('searchHistory');
+  }
+
+  Future<void> _run(String raw) async {
+    final wd = raw.trim();
+    if (wd.isEmpty) return;
+    _ctrl.text = wd;
+    _saveHistory(wd);
+    final seq = ++_seq;
+    // 优选站点排前面，其余按站源顺序；无 api 的跳过
+    final preferred = appState.tmdbConfig.preferredSites;
+    final sites = appState.sites.where((x) => x.api.isNotEmpty).toList()
+      ..sort((a, b) {
+        final pa = preferred.indexOf(a.key);
+        final pb = preferred.indexOf(b.key);
+        if (pa >= 0 || pb >= 0) {
+          return (pa < 0 ? 99 : pa).compareTo(pb < 0 ? 99 : pb);
+        }
+        return 0;
+      });
+    setState(() {
+      _keyword = wd;
+      _groups.clear();
+      _searching = true;
+      _done = 0;
+      _skipped = 0;
+      _total = sites.length;
+    });
+    var index = 0;
+    Future<void> worker() async {
+      while (true) {
+        if (seq != _seq) return;
+        final i = index++;
+        if (i >= sites.length) return;
+        final site = sites[i];
+        try {
+          final data = await Http.postJson(
+            '${site.apiBase}/search',
+            {'wd': wd, 'page': 1, 'quick': true},
+            timeout: const Duration(seconds: 12),
+          );
+          if (seq != _seq) return;
+          final list = (data is Map && data['list'] is List)
+              ? (data['list'] as List)
+                    .whereType<Map>()
+                    .map((e) => Vod.fromJson(e.cast<String, dynamic>()))
+                    .where((v) => v.name.isNotEmpty)
+                    .take(30)
+                    .toList()
+              : <Vod>[];
+          if (mounted && seq == _seq) {
+            setState(() {
+              _done++;
+              if (list.isNotEmpty) {
+                _groups[site.name] = [for (final v in list) (site, v)];
+              }
+            });
+          }
+        } catch (_) {
+          // 失效源/超时自动跳过
+          if (mounted && seq == _seq) {
+            setState(() {
+              _done++;
+              _skipped++;
+            });
+          }
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 12; i++) worker()]);
+    if (mounted && seq == _seq) setState(() => _searching = false);
+  }
+
+  int get _resultCount =>
+      _groups.values.fold(0, (a, g) => a + g.length);
+
+  // 合并视图：同名+年份去重，保留多站来源
+  List<(Vod, List<(Site, Vod)>)> get _mergedList {
+    final map = <String, List<(Site, Vod)>>{};
+    for (final g in _groups.values) {
+      for (final item in g) {
+        final key =
+            '${item.$2.name.replaceAll(RegExp(r'\s+'), '')}|${item.$2.year}';
+        map.putIfAbsent(key, () => []).add(item);
+      }
+    }
+    final out = [
+      for (final items in map.values) (items.first.$2, items),
+    ]..sort((a, b) => b.$2.length.compareTo(a.$2.length));
+    return out;
+  }
+
+  void _open(Site site, Vod vod) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => DetailPage(site: site, vod: vod)),
+    );
+  }
+
+  void _openMerged(List<(Site, Vod)> items) {
+    if (items.length == 1) {
+      _open(items.first.$1, items.first.$2);
+      return;
+    }
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('选择站源')),
+            for (final item in items)
+              ListTile(
+                leading: const Icon(Icons.movie_outlined),
+                title: Text(item.$1.name),
+                subtitle: Text(
+                  item.$2.remarks.isEmpty ? item.$2.name : item.$2.remarks,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _open(item.$1, item.$2);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _grid(List<Widget> children) => GridView.count(
+    crossAxisCount: 3,
+    childAspectRatio: 0.55,
+    crossAxisSpacing: 8,
+    mainAxisSpacing: 14,
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    padding: const EdgeInsets.symmetric(horizontal: 12),
+    children: children,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: TextField(
+          controller: _ctrl,
+          autofocus: widget.initialKeyword.isEmpty,
+          textInputAction: TextInputAction.search,
+          decoration: const InputDecoration(
+            hintText: '聚合搜索全部站源',
+            border: InputBorder.none,
+          ),
+          onSubmitted: _run,
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.search),
+            onPressed: () => _run(_ctrl.text),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 110),
+        children: [
+          if (_history.isNotEmpty && !_searching && _groups.isEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+              child: Row(
+                children: [
+                  const Text(
+                    '搜索历史',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  ),
+                  const Spacer(),
+                  TextButton(onPressed: _clearHistory, child: const Text('清空')),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final h in _history)
+                    ActionChip(label: Text(h), onPressed: () => _run(h)),
+                ],
+              ),
+            ),
+          ],
+          if (_total > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _searching
+                          ? '搜索「$_keyword」 $_done/$_total 站…'
+                          : '「$_keyword」共 $_resultCount 条 · ${_groups.length} 个站'
+                                '${_skipped > 0 ? ' · 跳过失效 $_skipped 站' : ''}',
+                      style: const TextStyle(fontSize: 13, color: Colors.grey),
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('按站'),
+                    selected: !_merged,
+                    onSelected: (_) => setState(() => _merged = false),
+                  ),
+                  const SizedBox(width: 6),
+                  ChoiceChip(
+                    label: const Text('合并'),
+                    selected: _merged,
+                    onSelected: (_) => setState(() => _merged = true),
+                  ),
+                ],
+              ),
+            ),
+          if (_searching)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          if (!_searching && _total > 0 && _groups.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: Text('全部站源都没搜到，换个关键词试试')),
+            ),
+          if (_merged)
+            _grid([
+              for (final (vod, items) in _mergedList)
+                PosterCard(
+                  vod: Vod(
+                    vod.id,
+                    vod.name,
+                    vod.pic,
+                    items.length > 1
+                        ? '${items.length} 个站 · ${vod.remarks}'
+                        : vod.remarks,
+                    vod.year,
+                  ),
+                  onTap: () => _openMerged(items),
+                ),
+            ])
+          else
+            for (final entry in _groups.entries) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                child: Text(
+                  '${entry.key}（${entry.value.length}）',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              _grid([
+                for (final (site, vod) in entry.value)
+                  PosterCard(vod: vod, onTap: () => _open(site, vod)),
+              ]),
+            ],
         ],
       ),
     );
