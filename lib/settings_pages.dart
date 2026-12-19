@@ -272,6 +272,13 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               setDivider(),
               setRow(
+                Icons.apps_outlined,
+                '源包功能',
+                '通用配置 · AI助手 · Cookie备份',
+                () => pushPage(context, const SourceHomePage()),
+              ),
+              setDivider(),
+              setRow(
                 Icons.live_tv_outlined,
                 '直播',
                 '直播源与全局 EPG、屏蔽分类 · ${appState.liveSources.length} 个源',
@@ -649,6 +656,89 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ============================================================
+// 源包功能：打开源包 /homepage 按钮页（通用配置/AI助手/Cookie备份等）
+// 与壳子原生设置互不干扰，源包内部配置只在这里改。
+// ============================================================
+class SourceHomePage extends StatefulWidget {
+  const SourceHomePage({super.key});
+  @override
+  State<SourceHomePage> createState() => _SourceHomePageState();
+}
+
+class _SourceHomePageState extends State<SourceHomePage> {
+  WebViewController? _web;
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _open();
+  }
+
+  Future<void> _open() async {
+    final ok = await appState.ensureService();
+    if (!mounted) return;
+    if (!ok && appState.sites.isEmpty) {
+      setState(() => _error = '源包服务未就绪，先回首页等站源加载完再进来');
+      return;
+    }
+    final raw = appState.homePageUrl.isNotEmpty
+        ? appState.homePageUrl
+        : '$kBase/homepage';
+    final url = NodeEngine.normalize(raw);
+    final ctrl = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..loadRequest(Uri.parse(url));
+    setState(() {
+      _web = ctrl;
+      _error = '';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('源包功能'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () {
+              _web?.reload();
+              if (_web == null) _open();
+            },
+          ),
+        ],
+      ),
+      body: _web != null
+          ? WebViewWidget(controller: _web!)
+          : Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _error.isEmpty ? '正在打开源包首页…' : _error,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.grey),
+                    ),
+                    if (_error.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _open,
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }
