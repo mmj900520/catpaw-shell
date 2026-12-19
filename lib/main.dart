@@ -804,10 +804,12 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void dispose() {
     appState.removeListener(_onState);
+    _scroll.dispose();
     super.dispose();
   }
 
   int _seenGeneration = 0;
+  int _reqSeq = 0; // 防串页：旧请求回来时序号对不上就丢弃
 
   void _onState() {
     if (!mounted) return;
@@ -836,6 +838,7 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _selectSite(Site s) async {
+    final seq = ++_reqSeq;
     setState(() {
       _site = s;
       _classes = [];
@@ -861,7 +864,7 @@ class _HomeTabState extends State<HomeTab> {
         }
       }
       final list = _parseVods(home);
-      if (!mounted) return;
+      if (!mounted || seq != _reqSeq) return;
       setState(() {
         _classes = classes;
         _list = list;
@@ -872,7 +875,7 @@ class _HomeTabState extends State<HomeTab> {
         await _category(classes.first['id']!);
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _status = '失败：$e';
           _loading = false;
@@ -884,6 +887,7 @@ class _HomeTabState extends State<HomeTab> {
   Future<void> _category(String id, {bool more = false}) async {
     final s = _site;
     if (s == null || _loading && more) return;
+    final seq = more ? _reqSeq : ++_reqSeq;
     setState(() {
       _loading = true;
       if (!more) _status = '加载分类…';
@@ -898,14 +902,14 @@ class _HomeTabState extends State<HomeTab> {
         'extend': {},
       });
       final list = _parseVods(data);
-      if (!mounted) return;
+      if (!mounted || seq != _reqSeq) return;
       setState(() {
         _list = more ? [..._list, ...list] : list;
         _status = '';
         _loading = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _status = '失败：$e';
           _loading = false;
@@ -917,6 +921,7 @@ class _HomeTabState extends State<HomeTab> {
   Future<void> _search(String wd) async {
     final s = _site;
     if (s == null || wd.trim().isEmpty) return;
+    final seq = ++_reqSeq;
     setState(() {
       _loading = true;
       _status = '搜索中…';
@@ -927,7 +932,7 @@ class _HomeTabState extends State<HomeTab> {
         'page': 1,
         'quick': false,
       });
-      if (!mounted) return;
+      if (!mounted || seq != _reqSeq) return;
       setState(() {
         _list = _parseVods(data);
         _classId = null;
@@ -935,7 +940,7 @@ class _HomeTabState extends State<HomeTab> {
         _loading = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _status = '失败：$e';
           _loading = false;
@@ -966,7 +971,7 @@ class _HomeTabState extends State<HomeTab> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(7),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           decoration: BoxDecoration(
             color: selected ? const Color(0xFF1D4ED8) : Colors.transparent,
             borderRadius: BorderRadius.circular(7),
@@ -1034,7 +1039,7 @@ class _HomeTabState extends State<HomeTab> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
-                          vertical: 7,
+                          vertical: 12,
                         ),
                         decoration: BoxDecoration(
                           color: const Color(0xFF232328),
@@ -1079,8 +1084,8 @@ class _HomeTabState extends State<HomeTab> {
                           },
                     borderRadius: BorderRadius.circular(20),
                     child: Container(
-                      width: 36,
-                      height: 36,
+                      width: 44,
+                      height: 44,
                       decoration: const BoxDecoration(
                         color: Color(0xFF232328),
                         shape: BoxShape.circle,
@@ -1099,7 +1104,7 @@ class _HomeTabState extends State<HomeTab> {
             // 分类文字页签：选中蓝色+下划线
             if (_classes.isNotEmpty)
               SizedBox(
-                height: 38,
+                height: 44,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1140,7 +1145,7 @@ class _HomeTabState extends State<HomeTab> {
             // 筛选行：年份 / 排序，紧凑小药丸
             if (_list.isNotEmpty) ...[
               SizedBox(
-                height: 32,
+                height: 40,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1151,7 +1156,7 @@ class _HomeTabState extends State<HomeTab> {
                 ),
               ),
               SizedBox(
-                height: 32,
+                height: 40,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1183,9 +1188,40 @@ class _HomeTabState extends State<HomeTab> {
             Expanded(
               child: _list.isEmpty
                   ? Center(
-                      child: Text(
-                        _loading ? '加载中…' : appState.status,
-                        style: const TextStyle(color: Colors.grey),
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_loading)
+                              const CircularProgressIndicator()
+                            else
+                              const Icon(Icons.cloud_off,
+                                  size: 44, color: Colors.grey),
+                            const SizedBox(height: 14),
+                            Text(
+                              _loading
+                                  ? '加载中…'
+                                  : (_status.isNotEmpty
+                                      ? _status
+                                      : (sites.isEmpty
+                                          ? appState.status
+                                          : '暂无内容')),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.grey),
+                            ),
+                            if (!_loading && site != null) ...[
+                              const SizedBox(height: 16),
+                              FilledButton.icon(
+                                onPressed: () => _classId != null
+                                    ? _category(_classId!)
+                                    : _selectSite(site),
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('重试'),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     )
                   : GridView.builder(
@@ -1279,6 +1315,7 @@ class PosterCard extends StatelessWidget {
                       : Image.network(
                           vod.pic,
                           fit: BoxFit.cover,
+                          cacheWidth: 360,
                           errorBuilder: (_, _, _) => Container(
                             color: Colors.grey.shade800,
                             child: const Center(
@@ -1636,6 +1673,7 @@ class _DetailPageState extends State<DetailPage> {
                     Image.network(
                       _backdrop,
                       fit: BoxFit.cover,
+                      cacheWidth: 720,
                       errorBuilder: (_, _, _) =>
                           Container(color: Colors.grey.shade900),
                     ),
@@ -1803,6 +1841,7 @@ class _DetailPageState extends State<DetailPage> {
                                             height: 94,
                                             width: 168,
                                             fit: BoxFit.cover,
+                                            cacheWidth: 720,
                                             errorBuilder: (_, _, _) =>
                                                 Container(
                                                   height: 94,
@@ -1971,6 +2010,7 @@ class _PlayerPageState extends State<PlayerPage> {
   String _error = '';
   late String _currentUrl;
   late String _currentLabel;
+  StreamSubscription<String>? _errSub;
 
   void _open(String label, String url) {
     setState(() {
@@ -2034,7 +2074,7 @@ class _PlayerPageState extends State<PlayerPage> {
     );
     _controller = VideoController(_player);
     _hdrController = HdrVideoController(_player);
-    _player.stream.error.listen((e) {
+    _errSub = _player.stream.error.listen((e) {
       if (mounted) setState(() => _error = e);
     });
     _currentUrl = widget.url;
@@ -2048,6 +2088,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
+    _errSub?.cancel();
     _hdrController.detach().whenComplete(() => _player.dispose());
     super.dispose();
   }
@@ -2104,13 +2145,15 @@ class _PlayerPageState extends State<PlayerPage> {
                     '播放出错：$_error',
                     style: const TextStyle(color: Colors.redAccent),
                   ),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    _currentUrl,
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
-                  ),
                   const SizedBox(height: 10),
-                  OutlinedButton(
+                  Row(children: [
+                    FilledButton.icon(
+                      onPressed: () => _open(_currentLabel, _currentUrl),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('重试播放'),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton(
                     onPressed: () => Navigator.of(context).pushReplacement(
                       MaterialPageRoute(
                         builder: (_) =>
@@ -2118,7 +2161,8 @@ class _PlayerPageState extends State<PlayerPage> {
                       ),
                     ),
                     child: const Text('用 WebView 打开'),
-                  ),
+                    ),
+                  ]),
                 ],
               ),
             ),
@@ -2192,6 +2236,7 @@ class _TmdbTabState extends State<TmdbTab> {
   void dispose() {
     appState.removeListener(_onState);
     _timer?.cancel();
+    _pageCtrl.dispose();
     super.dispose();
   }
 
@@ -2330,6 +2375,7 @@ class _TmdbTabState extends State<TmdbTab> {
                                 Image.network(
                                   'https://image.tmdb.org/t/p/w780$b',
                                   fit: BoxFit.cover,
+                                  cacheWidth: 720,
                                   errorBuilder: (_, _, _) =>
                                       Container(color: Colors.grey.shade900),
                                 ),
@@ -2437,6 +2483,7 @@ class TmdbDetailPage extends StatelessWidget {
               'https://image.tmdb.org/t/p/w780$b',
               height: 220,
               fit: BoxFit.cover,
+              cacheWidth: 720,
               errorBuilder: (_, _, _) => const SizedBox.shrink(),
             ),
           Padding(
@@ -2635,6 +2682,7 @@ class _LibraryTabState extends State<LibraryTab> {
                       width: 54,
                       height: 76,
                       fit: BoxFit.cover,
+                      cacheWidth: 720,
                       errorBuilder: (_, _, _) => Container(
                         width: 54,
                         height: 76,
@@ -2994,6 +3042,12 @@ class _PushPageState extends State<PushPage> {
   }
 
   @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final preview = _ctrl.text.trim().isEmpty
         ? ''
@@ -3090,6 +3144,7 @@ class _PushPageState extends State<PushPage> {
                               : Image.network(
                                   v.pic,
                                   fit: BoxFit.cover,
+                                  cacheWidth: 720,
                                   width: double.infinity,
                                   errorBuilder: (_, __, ___) => Container(
                                     color: const Color(0xFF22222A),

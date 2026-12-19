@@ -4,6 +4,8 @@
 Idempotent: safe to run repeatedly (CI runs it after flutter pub get).
 Expects ios/Frameworks/NodeMobile.xcframework to exist at build time.
 """
+import base64
+import json
 import pathlib
 import platform
 import re
@@ -30,6 +32,47 @@ def insert_after(text: str, anchor: str, line: str) -> str:
     if anchor not in text:
         raise SystemExit(f"anchor not found: {anchor}")
     return text.replace(anchor, anchor + line, 1)
+
+
+def generate_app_icons() -> None:
+    """Generate AppIcon set from tool/app-icon.b64 (capybara avatar).
+
+    Icons are binary and cannot be pushed through the text-only connector,
+    so the 1024px source travels as base64 text and sizes are rendered at
+    build time (sips on macOS, Pillow elsewhere if present).
+    """
+    root = pathlib.Path(__file__).resolve().parent.parent
+    b64 = root / "tool/app-icon.b64"
+    iconset = root / "ios/Runner/Assets.xcassets/AppIcon.appiconset"
+    if not b64.exists() or not iconset.exists():
+        return
+    src = iconset / "Icon-App-1024x1024@1x.png"
+    jpg = iconset / "_icon-src.jpg"
+    jpg.write_bytes(base64.b64decode(b64.read_text()))
+    if platform.system() == "Darwin":
+        subprocess.run(["sips", "-s", "format", "png", str(jpg),
+                        "--out", str(src)], capture_output=True)
+    else:
+        from PIL import Image
+        Image.open(jpg).convert("RGB").save(src)
+    jpg.unlink(missing_ok=True)
+    contents = json.loads((iconset / "Contents.json").read_text())
+    for entry in contents["images"]:
+        name = entry["filename"]
+        if name == src.name:
+            continue
+        px = int(float(entry["size"].split("x")[0]) * int(entry["scale"][0]))
+        out = iconset / name
+        if platform.system() == "Darwin":
+            subprocess.run(["sips", "-z", str(px), str(px), str(src),
+                            "--out", str(out)], capture_output=True)
+        else:
+            try:
+                from PIL import Image
+                Image.open(src).resize((px, px), Image.LANCZOS).save(out)
+            except Exception:
+                pass
+    print("app icons generated")
 
 
 def main() -> None:
@@ -134,6 +177,7 @@ def main() -> None:
 
     PBX.write_text(text)
     print("patched", PBX)
+    generate_app_icons()
     ci_diagnostics()
 
 
