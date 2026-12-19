@@ -13,6 +13,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+part 'settings_pages.dart';
+
 const String kDefaultSourceUrl =
     'https://raw.githubusercontent.com/mmj900520/catpaw-uzn/refs/heads/main/dist/index.js.md5';
 const int kNodePort = 9978;
@@ -103,24 +105,39 @@ class ShellApp extends StatelessWidget {
   const ShellApp({super.key});
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'CatPaw 壳',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: Colors.black,
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF2F7CF6),
-          surface: Color(0xFF1A1A1E),
+    return AnimatedBuilder(
+      animation: appState,
+      builder: (context, _) => MaterialApp(
+        title: '小蛋',
+        debugShowCheckedModeBanner: false,
+        builder: (context, child) {
+          final mq = MediaQuery.of(context);
+          return MediaQuery(
+            data: mq.copyWith(
+              textScaler: TextScaler.linear(cfgNum('fontScale', 1.0)),
+            ),
+            child: child ?? const SizedBox(),
+          );
+        },
+        theme: ThemeData.dark(useMaterial3: true).copyWith(
+          scaffoldBackgroundColor: Colors.black,
+          colorScheme: ColorScheme.dark(
+            primary: Color(cfgInt('accent', 0xFF2F7CF6)),
+            surface: const Color(0xFF1A1A1E),
+          ),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Colors.black,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            centerTitle: true,
+            titleTextStyle: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Colors.black,
-          surfaceTintColor: Colors.transparent,
-          elevation: 0,
-          centerTitle: true,
-          titleTextStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
+        home: const ShellPage(),
       ),
-      home: const ShellPage(),
     );
   }
 }
@@ -393,6 +410,33 @@ class AppState extends ChangeNotifier {
   String playerPref = 'mpv'; // mpv | webview
   List<Map<String, dynamic>> history = [];
   List<Map<String, dynamic>> favorites = [];
+  // 原生设置（不内嵌订阅源网页设置，避免乱码/串版）
+  Map<String, dynamic> cfg = {};
+  List<Map<String, dynamic>> subscriptions = [];
+  List<Map<String, dynamic>> liveSources = [];
+  List<Map<String, dynamic>> mediaServers = [];
+  final List<String> debugLog = [];
+
+  void touch() => notifyListeners();
+  void log(String msg) {
+    final t = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    debugLog.insert(0, '${two(t.hour)}:${two(t.minute)}:${two(t.second)} $msg');
+    if (debugLog.length > 300) debugLog.removeRange(300, debugLog.length);
+  }
+
+  Future<void> saveCfg() async {
+    await savePref('nativeSettings', jsonEncode(cfg));
+    notifyListeners();
+  }
+
+  Future<void> saveNamedList(
+    String key,
+    List<Map<String, dynamic>> list,
+  ) async {
+    await savePref(key, jsonEncode(list));
+    notifyListeners();
+  }
 
   /// 服务恢复成功后递增，首页据此重新加载当前站源。
   int serviceGeneration = 0;
@@ -476,6 +520,20 @@ class AppState extends ChangeNotifier {
     playerPref = p.getString('playerPref') ?? 'mpv';
     history = _decodeList(p.getString('history'));
     favorites = _decodeList(p.getString('favorites'));
+    final ns = p.getString('nativeSettings');
+    if (ns != null && ns.isNotEmpty) {
+      try {
+        cfg = (jsonDecode(ns) as Map).cast<String, dynamic>();
+      } catch (_) {}
+    }
+    subscriptions = _decodeList(p.getString('subscriptions'));
+    if (subscriptions.isEmpty) {
+      subscriptions = [
+        {'name': '我的配置', 'url': sourceUrl, 'updated': 0, 'active': true},
+      ];
+    }
+    liveSources = _decodeList(p.getString('liveSources'));
+    mediaServers = _decodeList(p.getString('mediaServers'));
     notifyListeners();
   }
 
@@ -528,6 +586,7 @@ class AppState extends ChangeNotifier {
 
   void setStatus(String s) {
     status = s;
+    log(s);
     notifyListeners();
   }
 
@@ -620,6 +679,15 @@ class AppState extends ChangeNotifier {
           .toList();
       homePageUrl = NodeEngine.normalize('${config['homePageUrl'] ?? ''}');
       _serviceReadyOnce = true;
+      for (final sub in subscriptions) {
+        if (sub['url'] == sourceUrl) {
+          sub['updated'] = DateTime.now().millisecondsSinceEpoch;
+          sub['active'] = true;
+        } else if (sub['active'] == true) {
+          sub['active'] = false;
+        }
+      }
+      await saveNamedList('subscriptions', subscriptions);
       setStatus('就绪：${sites.length} 个站源');
     } catch (e) {
       setStatus('失败：$e');
@@ -640,6 +708,7 @@ class ShellPage extends StatefulWidget {
 
 class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   int _tab = 0;
+  bool _unlocked = false;
 
   @override
   void initState() {
@@ -668,30 +737,38 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      const HomeTab(),
-      const TmdbTab(),
-      const PlaceholderTab(
+    // 页签顺序/显隐由「设置 → 主页页面」配置，设置页签始终保留
+    final order = tabOrderIds();
+    final hidden = (appState.cfg['tabHidden'] as List? ?? [])
+        .map((e) => '$e')
+        .toSet();
+    final ids = order
+        .where((id) => id == 'settings' || !hidden.contains(id))
+        .toList();
+    Widget pageOf(String id) => switch (id) {
+      'tmdb' => const TmdbTab(),
+      'calendar' => const PlaceholderTab(
         icon: Icons.calendar_month,
         title: '追剧日历',
-        desc: '第二阶段：TMDB 播出日历 + 追剧提醒',
+        desc: 'TMDB 播出日历 + 追剧提醒，后续阶段',
       ),
-      const LibraryTab(),
-      const PlaceholderTab(
-        icon: Icons.live_tv,
-        title: '直播',
-        desc: '第二阶段：m3u 直播源播放',
-      ),
-      const SettingsTab(),
-    ];
-    const icons = [
-      Icons.home,
-      Icons.movie_creation_outlined,
-      Icons.calendar_month_outlined,
-      Icons.smart_display_outlined,
-      Icons.live_tv_outlined,
-      Icons.settings_outlined,
-    ];
+      'library' => const LibraryTab(),
+      'live' => const LiveTab(),
+      'settings' => const SettingsTab(),
+      _ => const HomeTab(),
+    };
+    IconData iconOf(String id) => switch (id) {
+      'tmdb' => Icons.movie_creation_outlined,
+      'calendar' => Icons.calendar_month_outlined,
+      'library' => Icons.smart_display_outlined,
+      'live' => Icons.live_tv_outlined,
+      'settings' => Icons.settings_outlined,
+      _ => Icons.home,
+    };
+    final pages = [for (final id in ids) pageOf(id)];
+    final icons = [for (final id in ids) iconOf(id)];
+    if (_tab >= pages.length) _tab = pages.length - 1;
+    final lockHash = '${appState.cfg['lockHash'] ?? ''}';
     return Scaffold(
       extendBody: true,
       body: Stack(
@@ -751,6 +828,12 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
               ),
             ),
           ),
+          if (lockHash.isNotEmpty && !_unlocked)
+            Positioned.fill(
+              child: LockScreen(
+                onUnlock: () => setState(() => _unlocked = true),
+              ),
+            ),
         ],
       ),
     );
@@ -2376,7 +2459,8 @@ class _PlayerPageState extends State<PlayerPage> {
       _props.clear();
     });
     final headers = <String, String>{
-      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+      'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
       ..._headers,
     };
     _player.open(Media(url, httpHeaders: headers, start: start));
@@ -2441,9 +2525,13 @@ class _PlayerPageState extends State<PlayerPage> {
         _origBrightness = b;
       }
     } catch (_) {}
-    _hwdec = p.getBool('playerHwdec') ?? true;
-    _fitMode = p.getInt('playerFit') ?? 0;
+    _hwdec = cfgBool('playerHwdec', p.getBool('playerHwdec') ?? true);
+    _fitMode = cfgInt('playerFit', p.getInt('playerFit') ?? 0);
+    _rate = cfgNum('defaultRate', 1.0);
     if (mounted) setState(() {});
+    // 字幕大小/透明度落到 MPV 属性
+    await _setProp('sub-scale', cfgNum('subtitleScale', 1.0).toString());
+    await _setProp('sub-opacity', cfgNum('subtitleOpacity', 1.0).toString());
   }
 
   Future<void> _pollBadges() async {
@@ -2474,8 +2562,9 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     // 电量
     try {
-      final b = await const MethodChannel('catpaw/node')
-          .invokeMethod<int>('battery');
+      final b = await const MethodChannel(
+        'catpaw/node',
+      ).invokeMethod<int>('battery');
       if (b != _battery) {
         _battery = b;
         changed = true;
@@ -2704,9 +2793,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _open(
         src.qualities.isNotEmpty ? src.qualities.first.$1 : '原画',
         src.url,
-        start:
-            start ??
-            (_skipIntro > 0 ? Duration(seconds: _skipIntro) : null),
+        start: start ?? (_skipIntro > 0 ? Duration(seconds: _skipIntro) : null),
       );
       if (!auto) {
         _triedFlags.clear();
@@ -3271,11 +3358,12 @@ class _PlayerPageState extends State<PlayerPage> {
         onDoubleTapDown: (d) {
           if (_locked) return;
           final w = MediaQuery.of(context).size.width;
-          final delta = d.globalPosition.dx < w / 2
-              ? const Duration(seconds: -10)
-              : const Duration(seconds: 10);
+          final sec = cfgInt('seekSec', 10);
+          final delta = Duration(
+            seconds: d.globalPosition.dx < w / 2 ? -sec : sec,
+          );
           _player.seek(_player.state.position + delta);
-          _toast(delta.isNegative ? '后退 10 秒' : '前进 10 秒');
+          _toast(delta.isNegative ? '后退 $sec 秒' : '前进 $sec 秒');
         },
         child: Stack(
           fit: StackFit.expand,
@@ -3394,11 +3482,7 @@ class _PlayerPageState extends State<PlayerPage> {
                         onPressed: () => Navigator.pop(context),
                       ),
                       const Spacer(),
-                      _iconBtn(
-                        Icons.photo_camera_outlined,
-                        '截图',
-                        _screenshot,
-                      ),
+                      _iconBtn(Icons.photo_camera_outlined, '截图', _screenshot),
                       const SizedBox(width: 6),
                       _iconBtn(Icons.refresh, '刷新', () {
                         _open(
@@ -3412,11 +3496,7 @@ class _PlayerPageState extends State<PlayerPage> {
                         _toast('当前 MPV 内核未开放画中画');
                       }),
                       const SizedBox(width: 6),
-                      _iconBtn(
-                        Icons.subtitles_outlined,
-                        '字幕',
-                        _showSettings,
-                      ),
+                      _iconBtn(Icons.subtitles_outlined, '字幕', _showSettings),
                       const SizedBox(width: 6),
                       _iconBtn(Icons.settings_outlined, '设置', _showSettings),
                       const SizedBox(width: 12),
@@ -3490,26 +3570,28 @@ class _PlayerPageState extends State<PlayerPage> {
                                 spacing: 6,
                                 runSpacing: 4,
                                 children: [
-                            for (final b in _badges)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.black45,
-                                  border: Border.all(color: Colors.white24),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  b,
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0.4,
-                                  ),
-                                ),
-                              ),
+                                  for (final b in _badges)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black45,
+                                        border: Border.all(
+                                          color: Colors.white24,
+                                        ),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        b,
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -3688,8 +3770,8 @@ class _PlayerPageState extends State<PlayerPage> {
                           ),
                           const SizedBox(width: 10),
                           OutlinedButton(
-                            onPressed: () => Navigator.of(context)
-                                .pushReplacement(
+                            onPressed: () =>
+                                Navigator.of(context).pushReplacement(
                                   MaterialPageRoute(
                                     builder: (_) => WebPage(
                                       title: widget.title,
@@ -3967,9 +4049,9 @@ class TmdbApi {
     Map<String, String> params = const {},
   ]) async {
     final query = {'api_key': appState.tmdbKey, 'language': 'zh-CN', ...params};
-    final url = Uri.parse('$apiBase/$path')
-        .replace(queryParameters: query)
-        .toString();
+    final url = Uri.parse(
+      '$apiBase/$path',
+    ).replace(queryParameters: query).toString();
     final cacheKey = '$path?${Uri(queryParameters: params).query}';
     if (_cache.containsKey(cacheKey)) return _cache[cacheKey];
     final data = await Http.getJson(url);
@@ -4048,8 +4130,9 @@ class _TmdbTabState extends State<TmdbTab> {
       '${m['release_date'] ?? m['first_air_date'] ?? ''}'.split('-').first;
 
   void _openTmdb(Map<String, dynamic> m) {
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => TmdbDetailPage(item: m)));
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => TmdbDetailPage(item: m)));
   }
 
   Widget _posterCard(Map<String, dynamic> m, {double width = 110}) {
@@ -4816,8 +4899,9 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
                 onPressed: () {
                   TmdbApi.clearCache();
                   setState(() {});
-                  ScaffoldMessenger.of(context)
-                      .showSnackBar(const SnackBar(content: Text('缓存已清理')));
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(const SnackBar(content: Text('缓存已清理')));
                 },
                 child: const Text('清理'),
               ),
@@ -5009,7 +5093,6 @@ class TmdbDetailPage extends StatelessWidget {
   }
 }
 
-
 // ---------------- 聚合搜索 ----------------
 class AggregateSearchPage extends StatefulWidget {
   final String initialKeyword;
@@ -5102,11 +5185,11 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
         if (i >= sites.length) return;
         final site = sites[i];
         try {
-          final data = await Http.postJson(
-            '${site.apiBase}/search',
-            {'wd': wd, 'page': 1, 'quick': true},
-            timeout: const Duration(seconds: 12),
-          );
+          final data = await Http.postJson('${site.apiBase}/search', {
+            'wd': wd,
+            'page': 1,
+            'quick': true,
+          }, timeout: const Duration(seconds: 12));
           if (seq != _seq) return;
           final list = (data is Map && data['list'] is List)
               ? (data['list'] as List)
@@ -5140,8 +5223,7 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
     if (mounted && seq == _seq) setState(() => _searching = false);
   }
 
-  int get _resultCount =>
-      _groups.values.fold(0, (a, g) => a + g.length);
+  int get _resultCount => _groups.values.fold(0, (a, g) => a + g.length);
 
   // 合并视图：同名+年份去重，保留多站来源
   List<(Vod, List<(Site, Vod)>)> get _mergedList {
@@ -5153,15 +5235,16 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
         map.putIfAbsent(key, () => []).add(item);
       }
     }
-    final out = [
-      for (final items in map.values) (items.first.$2, items),
-    ]..sort((a, b) => b.$2.length.compareTo(a.$2.length));
+    final out = [for (final items in map.values) (items.first.$2, items)]
+      ..sort((a, b) => b.$2.length.compareTo(a.$2.length));
     return out;
   }
 
   void _open(Site site, Vod vod) {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => DetailPage(site: site, vod: vod)),
+      MaterialPageRoute(
+        builder: (_) => DetailPage(site: site, vod: vod),
+      ),
     );
   }
 
@@ -5644,9 +5727,9 @@ class _LibraryTabState extends State<LibraryTab> {
 (String, String) extractShareLink(String text) {
   final m = RegExp(r'https?://[^\s<>"）)]+').firstMatch(text);
   var link = (m?.group(0) ?? text.trim()).replaceAll(RegExp(r'[，。；]+$'), '');
-  final pwd = RegExp(r'(?:提取码|密码|pwd)[：:\s]*([A-Za-z0-9]{4})')
-      .firstMatch(text)
-      ?.group(1);
+  final pwd = RegExp(
+    r'(?:提取码|密码|pwd)[：:\s]*([A-Za-z0-9]{4})',
+  ).firstMatch(text)?.group(1);
   if (pwd != null && !link.contains('pwd=')) {
     link += '${link.contains('?') ? '&' : '?'}pwd=$pwd';
   }
@@ -5992,217 +6075,6 @@ class _PushPageState extends State<PushPage> {
               ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class SettingsTab extends StatefulWidget {
-  const SettingsTab({super.key});
-  @override
-  State<SettingsTab> createState() => _SettingsTabState();
-}
-
-class _SettingsTabState extends State<SettingsTab> {
-  final _urlCtrl = TextEditingController();
-  final _tmdbCtrl = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _urlCtrl.text = appState.sourceUrl;
-    _tmdbCtrl.text = appState.tmdbKey;
-    appState.addListener(_onState);
-  }
-
-  @override
-  void dispose() {
-    appState.removeListener(_onState);
-    super.dispose();
-  }
-
-  void _onState() {
-    if (mounted) setState(() {});
-  }
-
-  void _openWeb(String title, String path) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => WebPage(title: title, url: NodeEngine.normalize(path)),
-      ),
-    );
-  }
-
-  Widget _card(List<Widget> children) => Container(
-    margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-    decoration: BoxDecoration(
-      color: const Color(0xFF1A1A1E),
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Column(children: children),
-  );
-
-  Widget _row(IconData icon, String title, String sub, VoidCallback? onTap) {
-    return ListTile(
-      leading: Icon(icon, color: const Color(0xFF5EA2FF), size: 21),
-      title: Text(title, style: const TextStyle(fontSize: 15)),
-      subtitle: Text(
-        sub,
-        style: const TextStyle(fontSize: 12, color: Colors.grey),
-      ),
-      trailing: const Icon(Icons.chevron_right, color: Colors.white38),
-      onTap: onTap,
-    );
-  }
-
-  Widget _groupLabel(String t) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: Text(t, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 110),
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 4, 16, 2),
-              child: Text(
-                '设置',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-              child: Text(
-                appState.status,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-            ),
-            _groupLabel('数据'),
-            _card([
-              _row(
-                Icons.cloud_upload_outlined,
-                '网盘推送',
-                '粘贴分享链接解析播放',
-                () => Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => const PushPage())),
-              ),
-              const Divider(height: 1, indent: 56),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                child: TextField(
-                  controller: _urlCtrl,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: '订阅管理 · 源地址（index.js.md5）',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                child: FilledButton(
-                  onPressed: appState.busy
-                      ? null
-                      : () {
-                          appState.sourceUrl = _urlCtrl.text.trim();
-                          appState.loadSource();
-                        },
-                  child: const Text('重新加载源'),
-                ),
-              ),
-              const Divider(height: 1, indent: 56),
-              _row(
-                Icons.home_outlined,
-                '源包首页',
-                'AI助手 / Cookie备份入口',
-                () => _openWeb(
-                  '首页',
-                  appState.homePageUrl.isEmpty
-                      ? '/homepage'
-                      : appState.homePageUrl,
-                ),
-              ),
-              const Divider(height: 1, indent: 56),
-              _row(
-                Icons.tune,
-                '通用配置',
-                '扫码登录 / 站源管理',
-                () => _openWeb('通用配置', '/website'),
-              ),
-              const Divider(height: 1, indent: 56),
-              _row(
-                Icons.auto_awesome_outlined,
-                'AI助手',
-                '标题净化设置',
-                () => _openWeb('AI助手', '/merged/ai-settings'),
-              ),
-              const Divider(height: 1, indent: 56),
-              _row(
-                Icons.lock_outline,
-                'Cookie备份',
-                '网盘登录备份 / WebDAV',
-                () => _openWeb('Cookie备份', '/merged/cookie-backup'),
-              ),
-            ]),
-            _groupLabel('TMDB'),
-            _card([
-              _row(
-                Icons.movie_outlined,
-                'TMDB 配置',
-                appState.tmdbConfig.enabled
-                    ? '已启用 · ${appState.tmdbConfig.categories.where((c) => c['enabled'] == true).length} 个分类'
-                    : '已关闭',
-                () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const TmdbSettingsPage()),
-                ),
-              ),
-            ]),
-            _groupLabel('偏好'),
-            _card([
-              RadioListTile<String>(
-                title: const Text('播放器 · MPV 0.42（HDR）'),
-                subtitle: const Text('libmpv 新版内核，推荐'),
-                value: 'mpv',
-                groupValue: appState.playerPref,
-                onChanged: (v) async {
-                  appState.playerPref = v!;
-                  await appState.savePref('playerPref', v);
-                  setState(() {});
-                },
-              ),
-              const Divider(height: 1, indent: 56),
-              RadioListTile<String>(
-                title: const Text('播放器 · WebView 嗅探'),
-                value: 'webview',
-                groupValue: appState.playerPref,
-                onChanged: (v) async {
-                  appState.playerPref = v!;
-                  await appState.savePref('playerPref', v);
-                  setState(() {});
-                },
-              ),
-            ]),
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text(
-                'CatPaw 壳 v0.3 · MPV 0.42',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey, fontSize: 12),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
