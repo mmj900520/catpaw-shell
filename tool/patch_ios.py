@@ -5,7 +5,9 @@ Idempotent: safe to run repeatedly (CI runs it after flutter pub get).
 Expects ios/Frameworks/NodeMobile.xcframework to exist at build time.
 """
 import pathlib
+import platform
 import re
+import subprocess
 import sys
 
 PBX = pathlib.Path(__file__).resolve().parent.parent / "ios/Runner.xcodeproj/project.pbxproj"
@@ -102,11 +104,24 @@ def main() -> None:
     # Build settings for Runner target configs (those with PRODUCT_BUNDLE_IDENTIFIER = com.mmj.catpawShell;)
     def patch_settings(m):
         block = m.group(0)
+        # The Flutter template already sets ENABLE_BITCODE = NO; an earlier
+        # version of this script added a second copy. Drop duplicates so each
+        # config dict has the key exactly once.
+        seen_bitcode = False
+        kept = []
+        for line in block.splitlines(keepends=True):
+            if line.strip() == "ENABLE_BITCODE = NO;":
+                if seen_bitcode:
+                    continue
+                seen_bitcode = True
+            kept.append(line)
+        block = "".join(kept)
         if "FRAMEWORK_SEARCH_PATHS" not in block:
+            bitcode = "" if seen_bitcode else "\t\t\t\tENABLE_BITCODE = NO;\n"
             block = block.replace(
                 "\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.mmj.catpawShell;\n",
-                "\t\t\t\tENABLE_BITCODE = NO;\n"
-                "\t\t\t\tFRAMEWORK_SEARCH_PATHS = (\n"
+                bitcode
+                + "\t\t\t\tFRAMEWORK_SEARCH_PATHS = (\n"
                 "\t\t\t\t\t\"$(inherited)\",\n"
                 "\t\t\t\t\t\"$(PROJECT_DIR)/Frameworks\",\n"
                 "\t\t\t\t);\n"
@@ -119,6 +134,45 @@ def main() -> None:
 
     PBX.write_text(text)
     print("patched", PBX)
+    ci_diagnostics()
+
+
+def _run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout.strip()
+    except Exception:
+        return ""
+
+
+def ci_diagnostics() -> None:
+    """On macOS CI: surface toolchain info as annotations and select Xcode 26.
+
+    The macos-15 runner image defaults to Xcode 16.4 (iOS 18.5 SDK), while
+    Flutter 3.50's engine is built with the iOS 26.2 SDK and current plugins
+    target it; Xcode 26.x is installed side by side on the image. Selecting
+    it here keeps the build working without a workflow edit. The problem
+    matcher turns xcodebuild errors in later steps into annotations.
+    Never fails the patch step.
+    """
+    if platform.system() != "Darwin":
+        return
+    print("::add-matcher::tool/xcode-matcher.json")
+    version = _run(["xcodebuild", "-version"]).splitlines()
+    current = version[0] if version else "unknown"
+    print(f"::notice::xcodebuild before select: {current}")
+    match = re.search(r"Xcode (\d+)", current)
+    if match and int(match.group(1)) < 26:
+        candidates = sorted(pathlib.Path("/Applications").glob("Xcode_26*.app"))
+        if candidates:
+            chosen = str(candidates[-1])
+            _run(["sudo", "xcode-select", "-s", chosen])
+            after = _run(["xcodebuild", "-version"]).splitlines()
+            print(f"::notice::selected {chosen}: {after[0] if after else 'unknown'}")
+        else:
+            print("::warning::no Xcode_26*.app found in /Applications")
+    flutter = _run(["flutter", "--version"]).splitlines()
+    if flutter:
+        print(f"::notice::{flutter[0]}")
 
 
 if __name__ == "__main__":

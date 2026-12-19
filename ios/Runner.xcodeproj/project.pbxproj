@@ -399,7 +399,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				ENABLE_BITCODE = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
@@ -585,7 +584,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				ENABLE_BITCODE = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
@@ -612,7 +610,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				ENABLE_BITCODE = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
