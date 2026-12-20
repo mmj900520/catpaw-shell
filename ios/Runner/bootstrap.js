@@ -33,11 +33,16 @@ let nodeLogBytes = 0;
 try { nodeLogBytes = fs.statSync(nodeLogFile).size; } catch (e) {}
 function writeNodeLog(level, args) {
   try {
-    const msg = args.map((a) => {
+    let msg = args.map((a) => {
       if (a instanceof Error) return a.stack || a.message;
       if (typeof a === 'string') return a;
       try { return JSON.stringify(a); } catch (e) { return String(a); }
     }).join(' ');
+    // 网盘登录失效(401)是用户要重新扫码，不是 BUG：降 WARN 只留一行
+    if (msg.includes('登录状态失效') || msg.includes('重新配置 Cookie')) {
+      level = 'WARN';
+      msg = '[fastify] 网盘登录失效，需重新扫码登录';
+    }
     const d = new Date();
     const two = (n) => String(n).padStart(2, '0');
     const line = '[' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' +

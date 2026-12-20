@@ -608,7 +608,12 @@ class Http {
       throw e;
     } catch (e) {
       if (!NodeEngine.isLocalUrl(target) || !_isConnFailure(e)) {
-        AppLog.error('请求', '失败 $target -> $e');
+        // 401 网盘登录失效是用户要重新扫码，不是程序 BUG，降警告
+        if ('$e'.contains('HTTP 401')) {
+          AppLog.warn('请求', '登录失效 $target');
+        } else {
+          AppLog.error('请求', '失败 $target -> $e');
+        }
         rethrow;
       }
       AppLog.warn('请求', '本地服务连接失败，尝试恢复后重试: $target -> $e');
@@ -774,6 +779,21 @@ String cleanLabel(String t) {
   if (t.contains('127.0.0.1') || t.contains('localhost')) return '配置';
   if (RegExp(r'^https?://\d+\.\d+\.\d+\.\d+').hasMatch(t.trim())) return '配置';
   return t;
+}
+
+/// 把蜘蛛原始错误翻成人话：网盘登录失效最常见，别甩 HTTP 401 JSON。
+String friendlyError(Object e) {
+  final s = '$e';
+  if (s.contains('HTTP 401') ||
+      s.contains('登录状态失效') ||
+      s.contains('重新配置 Cookie') ||
+      s.contains('请先登录')) {
+    return '网盘登录失效，去首页小地球 → 通用配置重新扫码登录后再播';
+  }
+  if (s.contains('HTTP 500') || s.contains('HTTP 502')) {
+    return '源站错误，换个分类/线路或稍后重试';
+  }
+  return s;
 }
 
 class WebpagePage extends StatefulWidget {
@@ -1590,12 +1610,14 @@ class _HomeTabState extends State<HomeTab> {
     try {
       _page = more ? _page + 1 : 1;
       _classId = id;
-      // 必须带 filter+extend 初始值：豆瓣等蜘蛛直接读 extend 字段，
-      // 传空对象会 500 (reading 'u')，UZ 也是这样传的。
+      // 蜘蛛读的是 filters 字段（本地实测：只传 extend 豆瓣必
+      // 500 reading 'u'，传 filters 才进源站请求）；extend 一并
+      // 带上兼容读 extend 的蜘蛛。
       final data = await Http.postJson('${s.apiBase}/category', {
         'id': id,
         'page': _page,
         'filter': true,
+        'filters': _extend,
         'extend': _extend,
       });
       final list = _parseVods(data);
@@ -2517,7 +2539,7 @@ class _DetailPageState extends State<DetailPage> {
       if (mounted) setState(() => _status = '');
     } catch (e) {
       AppLog.error('播放', '解析播放地址失败「$_name ${ep.name}」: $e');
-      if (mounted) setState(() => _status = '失败：$e');
+      if (mounted) setState(() => _status = friendlyError(e));
     }
   }
 
@@ -7445,8 +7467,9 @@ class _PushPageState extends State<PushPage> {
           final data = await Http.postJson('${d.apiBase}/category', {
             'id': '${first['type_id'] ?? ''}',
             'page': 1,
-            'filter': false,
-            'extend': {},
+            'filter': true,
+            'filters': <String, String>{},
+            'extend': <String, String>{},
           });
           list = _parseHot(data);
         }
