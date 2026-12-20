@@ -4076,7 +4076,8 @@ class PlayerPage extends StatefulWidget {
 
 class _PlayerPageState extends State<PlayerPage> {
   late final Player _player;
-  // 标准纹理与 HDR 表面互斥：VideoController 一创建就会异步把
+  // 标准纹理与 HDR 表面互斥（spike-62 重触发构建）：
+  // VideoController 一创建就会异步把
   // vo 写成 libmpv，若与 HDR attach 并存会竞态改写输出，
   // 表现为有声音没画面。只在真正回退标准输出时才创建它。
   VideoController? _controller;
