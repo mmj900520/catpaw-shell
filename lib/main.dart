@@ -2462,8 +2462,8 @@ class _HomeTabState extends State<HomeTab> {
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 110),
                       gridDelegate:
                           const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 3,
-                            childAspectRatio: 0.55,
+                            crossAxisCount: 4,
+                            childAspectRatio: 0.52,
                             crossAxisSpacing: 8,
                             mainAxisSpacing: 14,
                           ),
@@ -2591,11 +2591,32 @@ class PosterCard extends StatelessWidget {
     return '';
   }
 
+  Widget _badge(String text, {Color color = Colors.white}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.38),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.45),
+          width: 0.7,
+        ),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 9, color: color, height: 1.1),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final remarks = cleanLabel(vod.remarks) == '配置' ? '' : vod.remarks;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2604,63 +2625,34 @@ class PosterCard extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                   child: PosterImage(pic: vod.pic),
                 ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
-                    ),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [Colors.black87, Colors.transparent],
-                      ),
-                      borderRadius: BorderRadius.vertical(
-                        bottom: Radius.circular(8),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            cleanLabel(vod.remarks) == '配置' ? '' : vod.remarks,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                        if (_quality.isNotEmpty)
-                          Text(
-                            _quality,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: Colors.amber,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                      ],
+                if (remarks.isNotEmpty)
+                  Positioned(
+                    left: 4,
+                    bottom: 4,
+                    right: _quality.isEmpty ? 4 : 38,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _badge(remarks),
                     ),
                   ),
-                ),
+                if (_quality.isNotEmpty)
+                  Positioned(
+                    right: 4,
+                    bottom: 4,
+                    child: _badge(_quality, color: Colors.amber),
+                  ),
               ],
             ),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           Text(
             vod.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13),
+            style: const TextStyle(fontSize: 12),
           ),
         ],
       ),
@@ -6270,7 +6262,7 @@ class _TmdbTabState extends State<TmdbTab> {
         .push(MaterialPageRoute(builder: (_) => TmdbDetailPage(item: m)));
   }
 
-  Widget _posterCard(Map<String, dynamic> m, {double width = 110}) {
+  Widget _posterCard(Map<String, dynamic> m, {double width = 92}) {
     return InkWell(
       onTap: () => _openTmdb(m),
       child: SizedBox(
@@ -6453,7 +6445,7 @@ class _TmdbTabState extends State<TmdbTab> {
                     ),
                   ),
                   const SizedBox(width: 2),
-                  _posterCard(items[i], width: 100),
+                  _posterCard(items[i], width: 86),
                 ],
               ),
             ),
@@ -6502,7 +6494,7 @@ class _TmdbTabState extends State<TmdbTab> {
               _wideCard(items.first, width: 330),
               const SizedBox(width: 10),
               for (final m in items.skip(1).take(12)) ...[
-                _posterCard(m, width: 100),
+                _posterCard(m, width: 86),
                 const SizedBox(width: 10),
               ],
             ],
@@ -7489,8 +7481,8 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
   }
 
   Widget _grid(List<Widget> children) => GridView.count(
-    crossAxisCount: 3,
-    childAspectRatio: 0.55,
+    crossAxisCount: 4,
+    childAspectRatio: 0.52,
     crossAxisSpacing: 8,
     mainAxisSpacing: 14,
     shrinkWrap: true,
@@ -7678,8 +7670,8 @@ class _SiteSearchPageState extends State<SiteSearchPage> {
           : GridView.builder(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                childAspectRatio: 0.55,
+                crossAxisCount: 4,
+                childAspectRatio: 0.52,
                 crossAxisSpacing: 8,
                 mainAxisSpacing: 14,
               ),
@@ -8129,8 +8121,8 @@ class _LibraryTabState extends State<LibraryTab> {
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
                       gridDelegate:
                           const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 3,
-                            childAspectRatio: 0.55,
+                            crossAxisCount: 4,
+                            childAspectRatio: 0.52,
                             crossAxisSpacing: 8,
                             mainAxisSpacing: 14,
                           ),
@@ -8424,7 +8416,7 @@ class _PushPageState extends State<PushPage> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
+                crossAxisCount: 4,
                 mainAxisSpacing: 14,
                 crossAxisSpacing: 8,
                 childAspectRatio: 0.58,
