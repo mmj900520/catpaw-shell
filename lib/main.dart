@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_hdr/media_kit_hdr.dart';
@@ -1293,6 +1294,33 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   // 就并发发十几个请求抢网络/DNS。没打开过的页签先占位。
   final Set<String> _visitedTabs = {};
   bool _unlocked = false;
+  // 底部导航：下滑浏览时隐藏，上滑/停下恢复
+  bool _navVisible = true;
+  Timer? _navShowTimer;
+
+  void _setNavVisible(bool v) {
+    if (_navVisible != v && mounted) setState(() => _navVisible = v);
+  }
+
+  bool _onScrollNotification(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    if (n is UserScrollNotification) {
+      _navShowTimer?.cancel();
+      if (n.direction == ScrollDirection.reverse &&
+          n.metrics.pixels > 40) {
+        _setNavVisible(false);
+      } else if (n.direction == ScrollDirection.forward) {
+        _setNavVisible(true);
+      }
+    } else if (n is ScrollEndNotification) {
+      // 停下后恢复
+      _navShowTimer?.cancel();
+      _navShowTimer = Timer(const Duration(milliseconds: 600), () {
+        _setNavVisible(true);
+      });
+    }
+    return false;
+  }
 
   @override
   void initState() {
@@ -1306,6 +1334,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _navShowTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -1357,22 +1386,34 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
       extendBody: true,
       body: Stack(
         children: [
-          IndexedStack(index: _tab, children: pages),
+          NotificationListener<ScrollNotification>(
+            onNotification: _onScrollNotification,
+            child: IndexedStack(index: _tab, children: pages),
+          ),
           Positioned(
             left: 18,
             right: 18,
-            bottom: 14,
+            bottom: 6,
             child: SafeArea(
               top: false,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(30),
+              child: AnimatedSlide(
+                offset: _navVisible ? Offset.zero : const Offset(0, 1.8),
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                child: AnimatedOpacity(
+                  opacity: _navVisible ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  child: IgnorePointer(
+                    ignoring: !_navVisible,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(25),
                 child: BackdropFilter(
                   filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                   child: Container(
-                    height: 58,
+                    height: 50,
                     decoration: BoxDecoration(
                       color: const Color(0xFF2A2A2E).withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(30),
+                      borderRadius: BorderRadius.circular(25),
                       border: Border.all(
                         color: Colors.white.withValues(alpha: 0.08),
                       ),
@@ -1382,22 +1423,25 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                         for (var i = 0; i < icons.length; i++)
                           Expanded(
                             child: InkWell(
-                              onTap: () => setState(() => _tab = i),
-                              borderRadius: BorderRadius.circular(30),
+                              onTap: () => setState(() {
+                                _tab = i;
+                                _navVisible = true;
+                              }),
+                              borderRadius: BorderRadius.circular(25),
                               child: Container(
                                 margin: const EdgeInsets.symmetric(
                                   horizontal: 5,
-                                  vertical: 7,
+                                  vertical: 5,
                                 ),
                                 decoration: BoxDecoration(
                                   color: _tab == i
                                       ? Colors.white.withValues(alpha: 0.16)
                                       : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(24),
+                                  borderRadius: BorderRadius.circular(20),
                                 ),
                                 child: Icon(
                                   icons[i],
-                                  size: 24,
+                                  size: 22,
                                   color: _tab == i
                                       ? const Color(0xFF5EA2FF)
                                       : Colors.white70,
@@ -1406,6 +1450,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                             ),
                           ),
                       ],
+                    ),
+                  ),
+                ),
                     ),
                   ),
                 ),
@@ -1716,9 +1763,34 @@ class _HomeTabState extends State<HomeTab> {
     );
   }
 
-  // 蜘蛛筛选行：每组一行横滑，完整显示，点选带 extend 重载分类
-  List<Widget> _filterRows() {
+  // 蜘蛛筛选里是否已有排序组（时间/人气/名称等），有则本地排序行重复，不再显示
+  bool get _hasSpiderSort {
     final groups = _filters[_classId] ?? const <Map<String, dynamic>>[];
+    for (final g in groups) {
+      final key = '${g['key'] ?? ''}'.toLowerCase();
+      if (key.contains('sort') || key.contains('order')) return true;
+      final names = [
+        for (final v in (g['value'] as List? ?? const []))
+          if (v is Map) '${v['n'] ?? ''}',
+      ];
+      final hit = names
+          .where((n) => n.contains('时间') || n.contains('人气') || n.contains('名称'))
+          .length;
+      if (hit >= 2) return true;
+    }
+    return false;
+  }
+
+  // 蜘蛛筛选行：每组一行横滑，完整显示，点选带 extend 重载分类
+  // 相同组（key+选项一致）只显示一行，避免重复行
+  List<Widget> _filterRows() {
+    final seen = <String>{};
+    final groups = <Map<String, dynamic>>[];
+    for (final g in _filters[_classId] ?? const <Map<String, dynamic>>[]) {
+      final sig =
+          '${g['key']}|${[for (final v in (g['value'] as List? ?? const [])) if (v is Map) '${v['n']}=${v['v']}'].join(',')}';
+      if (seen.add(sig)) groups.add(g);
+    }
     return [
       for (final g in groups)
         SizedBox(
@@ -1948,31 +2020,40 @@ class _HomeTabState extends State<HomeTab> {
                     ],
                   ),
                 ),
-              SizedBox(
-                height: 38,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 3,
-                  ),
-                  children: [
-                    for (final t in ['时间', '人气', '名称'])
-                      _pill(t, _sort == t, () => setState(() => _sort = t)),
-                    if (_status.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6, top: 5),
-                        child: Text(
-                          _status,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
+              if (!_hasSpiderSort)
+                SizedBox(
+                  height: 38,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 3,
+                    ),
+                    children: [
+                      for (final t in ['时间', '人气', '名称'])
+                        _pill(t, _sort == t, () => setState(() => _sort = t)),
+                      if (_status.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6, top: 5),
+                          child: Text(
+                            _status,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
+                )
+              else if (_status.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 2, 14, 2),
+                  child: Text(
+                    _status,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
                 ),
-              ),
             ] else if (_status.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
