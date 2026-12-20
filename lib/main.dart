@@ -4111,11 +4111,6 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _hideTimer;
   Timer? _badgeTimer;
   Timer? _subTimer;
-  Timer? _formatTagTimer;
-  bool _formatTagShown = false;
-  bool _formatTagVisible = false;
-  List<(String, Color)> _formatTags = const [];
-  int _hdrToneMode = 0;
   int _qualityProfile = 1;
   double _subDelay = 0;
   bool _subUserPicked = false;
@@ -4221,8 +4216,6 @@ class _PlayerPageState extends State<PlayerPage> {
     final session = ++_openSession;
     _openedAt = DateTime.now();
     _videoLogged = false;
-    _formatTagShown = false;
-    _formatTagVisible = false;
     _aiOriginal = '';
     _aiTranslated = '';
     _aiPrefetchAt = -1;
@@ -4386,10 +4379,8 @@ class _PlayerPageState extends State<PlayerPage> {
     // 字幕大小/透明度落到 MPV 属性
     await _setProp('sub-scale', cfgNum('subtitleScale', 1.0).toString());
     await _setProp('sub-opacity', cfgNum('subtitleOpacity', 1.0).toString());
-    _hdrToneMode = cfgInt('hdrToneMode', 0).clamp(0, 3);
     _qualityProfile = cfgInt('qualityProfile', 1).clamp(0, 2);
     _subDelay = cfgNum('subtitleDelay', 0);
-    await _applyHdrTone();
     await _applyQualityProfile();
     await _setProp('sub-delay', _subDelay.toString());
   }
@@ -4478,79 +4469,7 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  // ---------- 起播格式大标签 / HDR 映射 / 画质档位 ----------
-  void _maybeShowFormatTag() {
-    if (_formatTagShown || !cfgBool('showFormatTag', true)) return;
-    final st = _player.state;
-    final w = int.tryParse(_props['width'] ?? '') ?? st.videoParams.w ?? 0;
-    if (w <= 0 || !st.playing) return;
-    final name = '${widget.title} $_epName $_currentLabel'.toLowerCase();
-    final prim = (_props['video-params/primaries'] ?? '').toLowerCase();
-    final gamma = (_props['video-params/gamma'] ?? '').toLowerCase();
-    final sig = double.tryParse(_props['video-params/sig-peak'] ?? '') ?? 0;
-    final isHdr =
-        prim.contains('2020') || gamma == 'pq' || gamma == 'hlg' || sig > 1.01;
-    final tags = <(String, Color)>[];
-    if (name.contains('dolby vision') ||
-        name.contains('dovi') ||
-        RegExp(r'\bdv\b').hasMatch(name)) {
-      tags.add(('Dolby Vision', const Color(0xFF8B5CF6)));
-    } else if (name.contains('hdr10+') || name.contains('hdr10plus')) {
-      tags.add(('HDR10+', const Color(0xFFF97316)));
-    } else if (name.contains('vivid')) {
-      tags.add(('HDR Vivid', const Color(0xFFEC4899)));
-    } else if (isHdr) {
-      tags.add((gamma == 'hlg' ? 'HLG' : 'HDR10', const Color(0xFFF59E0B)));
-    } else {
-      tags.add(('SDR', const Color(0xFF64748B)));
-    }
-    final ac = (_props['audio-codec'] ?? '').toLowerCase();
-    final ch = int.tryParse(_props['audio-params/channel-count'] ?? '') ?? 0;
-    if (name.contains('atmos') || ac.contains('atmos')) {
-      tags.add(('Dolby Atmos', const Color(0xFF06B6D4)));
-    } else if (name.contains('dts:x') || name.contains('dtsx')) {
-      tags.add(('DTS:X', const Color(0xFF3B82F6)));
-    } else if (ac.contains('truehd')) {
-      tags.add(('TrueHD', const Color(0xFF3B82F6)));
-    } else if (ac.contains('dts')) {
-      tags.add(('DTS', const Color(0xFF3B82F6)));
-    } else if (ac.contains('eac3')) {
-      tags.add(('Dolby Digital+', const Color(0xFF06B6D4)));
-    } else if (ac.contains('ac3')) {
-      tags.add(('Dolby Digital', const Color(0xFF06B6D4)));
-    } else if (ac.contains('aac')) {
-      tags.add(('AAC', const Color(0xFF94A3B8)));
-    } else if (ac.contains('flac')) {
-      tags.add(('FLAC', const Color(0xFF22C55E)));
-    }
-    if (ch >= 6) tags.add(('${ch - 1}.1 声道', const Color(0xFF94A3B8)));
-    _formatTagShown = true;
-    setState(() {
-      _formatTags = tags;
-      _formatTagVisible = true;
-    });
-    _formatTagTimer?.cancel();
-    _formatTagTimer = Timer(const Duration(milliseconds: 3500), () {
-      if (mounted) setState(() => _formatTagVisible = false);
-    });
-    AppLog.info('播放', '起播格式标签: ${tags.map((e) => e.$1).join(' / ')}');
-  }
-
-  /// HDR→SDR 四档：0 自然 1 明亮 2 更亮 3 原始。
-  /// HDR 直通表面可能忽略色调映射，标准输出/普通屏时生效。
-  Future<void> _applyHdrTone() async {
-    final (tm, boost, peak) = switch (_hdrToneMode) {
-      1 => ('mobius', '1.2', '300'),
-      2 => ('reinhard', '1.6', '400'),
-      3 => ('clip', '1.0', '1000'),
-      _ => ('bt.2390', '1.0', '203'),
-    };
-    await _setProp('tone-mapping', tm);
-    await _setProp('tone-mapping-max-boost', boost);
-    await _setProp('target-peak', peak);
-    await _setProp('hdr-compute-peak', _hdrToneMode == 3 ? 'no' : 'yes');
-  }
-
+  // ---------- 画质档位 ----------
   /// 画质档位：0 流畅 1 均衡 2 画质（缩放/去色带/缓存）。
   Future<void> _applyQualityProfile() async {
     final props = switch (_qualityProfile) {
@@ -4902,7 +4821,6 @@ class _PlayerPageState extends State<PlayerPage> {
       }
     } catch (_) {}
     if (changed) setState(() {});
-    _maybeShowFormatTag();
     _maybeSmartSubtitle();
     _videoWatchdog();
     // 卡顿检测：缓冲中且进度 12 秒没推进 -> 自动换线
@@ -5014,7 +4932,6 @@ class _PlayerPageState extends State<PlayerPage> {
     _hideTimer?.cancel();
     _badgeTimer?.cancel();
     _subTimer?.cancel();
-    _formatTagTimer?.cancel();
     _clockTimer?.cancel();
     _errSub?.cancel();
     _bufSub?.cancel();
@@ -5606,37 +5523,6 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Text(
-                      'HDR→SDR 映射',
-                      style: TextStyle(color: Colors.grey),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Wrap(
-                      spacing: 8,
-                      children: [
-                        for (final (i, label) in [
-                          (0, '自然'),
-                          (1, '明亮'),
-                          (2, '更亮'),
-                          (3, '原始'),
-                        ])
-                          ChoiceChip(
-                            label: Text(label),
-                            selected: _hdrToneMode == i,
-                            onSelected: (_) async {
-                              _hdrToneMode = i;
-                              await setCfg('hdrToneMode', i);
-                              await _applyHdrTone();
-                              setSheet(() {});
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
                     child: Text('画质档位', style: TextStyle(color: Colors.grey)),
                   ),
                   Padding(
@@ -5989,42 +5875,6 @@ class _PlayerPageState extends State<PlayerPage> {
                             ),
                           ),
                         ],
-                      ],
-                    ),
-                  ),
-                ),
-              // 起播格式大标签（HDR/音频，3.5 秒淡出）
-              if (_formatTagVisible && _formatTags.isNotEmpty)
-                Positioned(
-                  left: 24,
-                  top: MediaQuery.of(context).size.height * 0.30,
-                  child: IgnorePointer(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final t in _formatTags)
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.55),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: t.$2, width: 1.4),
-                            ),
-                            child: Text(
-                              t.$1,
-                              style: TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.6,
-                                color: t.$2,
-                              ),
-                            ),
-                          ),
                       ],
                     ),
                   ),

@@ -2548,36 +2548,6 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
               (v) => _set('showTotalTime', v),
             ),
             setDivider(),
-            setSwitch(
-              '起播格式标签',
-              '画面就绪时显示 HDR/杜比视界/Atmos 等大标签',
-              cfgBool('showFormatTag', true),
-              (v) => _set('showFormatTag', v),
-            ),
-            setDivider(),
-            setRow(
-              Icons.hdr_on_outlined,
-              'HDR→SDR 映射',
-              ['自然', '明亮', '更亮', '原始'][cfgInt('hdrToneMode', 0).clamp(0, 3)],
-              () async {
-                final names = ['自然', '明亮', '更亮', '原始'];
-                final v = await showDialog<int>(
-                  context: context,
-                  builder: (ctx) => SimpleDialog(
-                    title: const Text('HDR→SDR 映射'),
-                    children: [
-                      for (var i = 0; i < names.length; i++)
-                        SimpleDialogOption(
-                          onPressed: () => Navigator.pop(ctx, i),
-                          child: Text(names[i]),
-                        ),
-                    ],
-                  ),
-                );
-                if (v != null) _set('hdrToneMode', v);
-              },
-            ),
-            setDivider(),
             setRow(
               Icons.high_quality_outlined,
               '画质档位',
