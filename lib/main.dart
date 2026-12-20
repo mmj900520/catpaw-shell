@@ -54,9 +54,11 @@ class AppLog {
     // fastify 错误栈会把整份蜘蛛源码编码进 data: URI，日志里只留标记
     var out = s.replaceAll(RegExp('data:[^\\s"\')\\]]+'), 'data:…(已省略)');
     out = out.replaceAllMapped(
-      RegExp(r'https?://[^\s"'
-          "'"
-          r')\]]+'),
+      RegExp(
+        r'https?://[^\s"'
+        "'"
+        r')\]]+',
+      ),
       (m) {
         final u = m.group(0)!;
         final q = u.indexOf('?');
@@ -169,8 +171,6 @@ class AppLog {
   }
 }
 
-
-
 // ============================================================
 // 主题：多配色预设（深/浅各一套底色）+ 外观模式跟随系统可选。
 // 播放器/海报徽章恒深色，不随主题变。
@@ -195,12 +195,60 @@ class ThemePreset {
 }
 
 const kThemePresets = <ThemePreset>[
-  ThemePreset('midnight', '深空黑', 0xFF2F7CF6, 0xFF000000, 0xFF1A1A1E, 0xFFF4F4F6, 0xFFFFFFFF),
-  ThemePreset('ocean', '深海蓝', 0xFF0EA5E9, 0xFF06121F, 0xFF0E2233, 0xFFEFF6FC, 0xFFFFFFFF),
-  ThemePreset('violet', '紫夜', 0xFF8B5CF6, 0xFF120A24, 0xFF20153D, 0xFFF5F1FD, 0xFFFFFFFF),
-  ThemePreset('forest', '墨绿', 0xFF22C55E, 0xFF06150D, 0xFF10241A, 0xFFEFF7F1, 0xFFFFFFFF),
-  ThemePreset('amber', '暖橙', 0xFFF97316, 0xFF1A0F06, 0xFF2A1B0E, 0xFFFBF4EC, 0xFFFFFFFF),
-  ThemePreset('sakura', '樱粉', 0xFFEC4899, 0xFF1C0A14, 0xFF2D1424, 0xFFFDF1F6, 0xFFFFFFFF),
+  ThemePreset(
+    'midnight',
+    '深空黑',
+    0xFF2F7CF6,
+    0xFF000000,
+    0xFF1A1A1E,
+    0xFFF4F4F6,
+    0xFFFFFFFF,
+  ),
+  ThemePreset(
+    'ocean',
+    '深海蓝',
+    0xFF0EA5E9,
+    0xFF06121F,
+    0xFF0E2233,
+    0xFFEFF6FC,
+    0xFFFFFFFF,
+  ),
+  ThemePreset(
+    'violet',
+    '紫夜',
+    0xFF8B5CF6,
+    0xFF120A24,
+    0xFF20153D,
+    0xFFF5F1FD,
+    0xFFFFFFFF,
+  ),
+  ThemePreset(
+    'forest',
+    '墨绿',
+    0xFF22C55E,
+    0xFF06150D,
+    0xFF10241A,
+    0xFFEFF7F1,
+    0xFFFFFFFF,
+  ),
+  ThemePreset(
+    'amber',
+    '暖橙',
+    0xFFF97316,
+    0xFF1A0F06,
+    0xFF2A1B0E,
+    0xFFFBF4EC,
+    0xFFFFFFFF,
+  ),
+  ThemePreset(
+    'sakura',
+    '樱粉',
+    0xFFEC4899,
+    0xFF1C0A14,
+    0xFF2D1424,
+    0xFFFDF1F6,
+    0xFFFFFFFF,
+  ),
 ];
 
 ThemePreset currentPreset() {
@@ -235,7 +283,7 @@ Color shellSurface() {
   return Color(shellIsDark() ? p.darkSurface : p.lightSurface);
 }
 
-/// 苹果液态玻璃：半透明渐变（模拟折射）+ 高光边缘 + 柔影，圆角胶囊。
+/// 苹果液态玻璃（加强版）：多段折射渐变 + 镜面高光带 + 亮边缘 + 彩色柔影。
 /// dark=null 跟随主题；详情/播放器恒深色传 true。tint 给选中/主按钮染色。
 BoxDecoration glassDeco({
   double radius = 20,
@@ -244,77 +292,240 @@ BoxDecoration glassDeco({
   Color? borderColor,
 }) {
   final d = dark ?? shellIsDark();
-  final base = tint ?? (d ? Colors.white : Colors.white);
+  final accent = Color(cfgInt('accent', currentPreset().accent));
+  final glow = tint ?? accent;
   return BoxDecoration(
     gradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
+      stops: const [0, 0.28, 0.58, 1],
       colors: tint != null
           ? [
-              tint.withValues(alpha: 0.85),
-              tint.withValues(alpha: 0.55),
+              Colors.white.withValues(alpha: 0.72),
+              tint.withValues(alpha: 0.82),
+              tint.withValues(alpha: 0.52),
+              tint.withValues(alpha: 0.72),
             ]
           : d
-              ? [
-                  base.withValues(alpha: 0.20),
-                  base.withValues(alpha: 0.07),
-                ]
-              : [
-                  base.withValues(alpha: 0.65),
-                  base.withValues(alpha: 0.35),
-                ],
+          ? [
+              Colors.white.withValues(alpha: 0.34),
+              Colors.white.withValues(alpha: 0.13),
+              accent.withValues(alpha: 0.10),
+              Colors.white.withValues(alpha: 0.20),
+            ]
+          : [
+              Colors.white.withValues(alpha: 0.88),
+              Colors.white.withValues(alpha: 0.48),
+              accent.withValues(alpha: 0.14),
+              Colors.white.withValues(alpha: 0.68),
+            ],
     ),
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
-      color: borderColor ??
-          Colors.white.withValues(alpha: d ? 0.32 : 0.65),
-      width: 0.8,
+      color: borderColor ?? Colors.white.withValues(alpha: d ? 0.58 : 0.92),
+      width: 1.15,
     ),
     boxShadow: [
       BoxShadow(
-        color: Colors.black.withValues(alpha: d ? 0.28 : 0.10),
-        blurRadius: 14,
-        offset: const Offset(0, 4),
+        color: Colors.black.withValues(alpha: d ? 0.34 : 0.14),
+        blurRadius: 20,
+        offset: const Offset(0, 7),
+      ),
+      BoxShadow(
+        color: glow.withValues(alpha: d ? 0.20 : 0.16),
+        blurRadius: 18,
+        spreadRadius: -4,
+        offset: const Offset(0, 3),
+      ),
+      // 顶部内高光的近似：上方亮色柔影，营造玻璃受光面
+      BoxShadow(
+        color: Colors.white.withValues(alpha: d ? 0.16 : 0.55),
+        blurRadius: 6,
+        spreadRadius: -3,
+        offset: const Offset(0, -2),
       ),
     ],
   );
 }
 
-/// 真毛玻璃：背景模糊 + 液态玻璃装饰（底栏/详情顶栏等浮层用，
-/// 数量少才用，避免大面积 BackdropFilter 卡顿）。
+/// 真毛玻璃：强模糊 + 饱和度提升（透出背景颜色）+ 镜面高光层。
+/// 用于底栏/顶栏/详情浮层等数量少的浮层；列表卡片只用 glassDeco 防卡顿。
 class Glass extends StatelessWidget {
   final Widget child;
   final double radius;
   final bool? dark;
-  const Glass({super.key, required this.child, this.radius = 20, this.dark});
+  final Color? tint;
+  const Glass({
+    super.key,
+    required this.child,
+    this.radius = 20,
+    this.dark,
+    this.tint,
+  });
   @override
-  Widget build(BuildContext context) => ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-            decoration: glassDeco(radius: radius, dark: dark),
-            child: child,
+  Widget build(BuildContext context) {
+    final d = dark ?? shellIsDark();
+    // 饱和度矩阵 1.45：模糊后的背景颜色更鲜活，液态玻璃的标志特征
+    const sat = 1.45;
+    const lumR = 0.2126, lumG = 0.7152, lumB = 0.0722;
+    final filter = ui.ImageFilter.compose(
+      outer: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+      inner: const ui.ColorFilter.matrix(<double>[
+        lumR + (1 - lumR) * sat,
+        lumG - lumG * sat,
+        lumB - lumB * sat,
+        0,
+        0,
+        lumR - lumR * sat,
+        lumG + (1 - lumG) * sat,
+        lumB - lumB * sat,
+        0,
+        0,
+        lumR - lumR * sat,
+        lumG - lumG * sat,
+        lumB + (1 - lumB) * sat,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: filter,
+        child: Container(
+          decoration: glassDeco(radius: radius, dark: dark, tint: tint),
+          child: Stack(
+            children: [
+              // 左上镜面高光 + 顶部亮线
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(radius),
+                      gradient: RadialGradient(
+                        center: const Alignment(-0.75, -1.15),
+                        radius: 1.35,
+                        colors: [
+                          Colors.white.withValues(alpha: d ? 0.30 : 0.55),
+                          Colors.white.withValues(alpha: 0.0),
+                        ],
+                        stops: const [0, 0.72],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: radius * 0.7,
+                right: radius * 0.7,
+                top: 1,
+                height: 1.4,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(2),
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.white.withValues(alpha: 0),
+                          Colors.white.withValues(alpha: d ? 0.85 : 1.0),
+                          Colors.white.withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              child,
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
+}
+
+/// 环境光晕背景：主题底色 + 三团彩色光晕（静态绘制、RepaintBoundary 隔离）。
+/// 玻璃浮层模糊它才有折射感；纯色底上玻璃是看不见的。
+class AmbientGlassBackground extends StatelessWidget {
+  final Widget child;
+  const AmbientGlassBackground({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    final d = shellIsDark();
+    final accent = Color(cfgInt('accent', currentPreset().accent));
+    Widget blob(Color c, double a) => DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            c.withValues(alpha: a),
+            c.withValues(alpha: 0),
+          ],
+        ),
+      ),
+    );
+    return Stack(
+      children: [
+        Positioned.fill(child: ColoredBox(color: shellScaffold())),
+        Positioned(
+          left: -130,
+          top: -110,
+          width: 360,
+          height: 360,
+          child: RepaintBoundary(child: blob(accent, d ? 0.34 : 0.26)),
+        ),
+        Positioned(
+          right: -150,
+          top: 120,
+          width: 380,
+          height: 380,
+          child: RepaintBoundary(
+            child: blob(const Color(0xFF8B5CF6), d ? 0.26 : 0.20),
+          ),
+        ),
+        Positioned(
+          left: -90,
+          bottom: -140,
+          width: 380,
+          height: 380,
+          child: RepaintBoundary(
+            child: blob(const Color(0xFF06B6D4), d ? 0.22 : 0.18),
+          ),
+        ),
+        Positioned(
+          right: -70,
+          bottom: 90,
+          width: 280,
+          height: 280,
+          child: RepaintBoundary(
+            child: blob(const Color(0xFFEC4899), d ? 0.16 : 0.13),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
 }
 
 ThemeData shellTheme(Brightness brightness) {
   final p = currentPreset();
   final dark = brightness == Brightness.dark;
-  final scaffold = Color(dark ? p.darkScaffold : p.lightScaffold);
   final surface = Color(dark ? p.darkSurface : p.lightSurface);
   final accent = Color(cfgInt('accent', p.accent));
   final base = dark
       ? ThemeData.dark(useMaterial3: true)
       : ThemeData.light(useMaterial3: true);
   return base.copyWith(
-    scaffoldBackgroundColor: scaffold,
+    scaffoldBackgroundColor: Colors.transparent,
     colorScheme: (dark ? const ColorScheme.dark() : const ColorScheme.light())
         .copyWith(primary: accent, surface: surface),
     appBarTheme: AppBarTheme(
-      backgroundColor: scaffold,
+      backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       centerTitle: true,
@@ -455,7 +666,7 @@ class ShellApp extends StatelessWidget {
             data: mq.copyWith(
               textScaler: TextScaler.linear(cfgNum('fontScale', 1.0)),
             ),
-            child: child ?? const SizedBox(),
+            child: AmbientGlassBackground(child: child ?? const SizedBox()),
           );
         },
         theme: shellTheme(Brightness.light),
@@ -653,7 +864,7 @@ class Http {
           AppLog.warn(
             '请求',
             '网络未就绪，$wait 秒后重试(${attempt + 1}/2): '
-            '${Uri.tryParse(target)?.host ?? target}',
+                '${Uri.tryParse(target)?.host ?? target}',
           );
           resetClient();
           await Future<void>.delayed(Duration(seconds: wait));
@@ -803,7 +1014,6 @@ class Vod {
   );
 }
 
-
 /// webpage/配置中心类站：点站/卡片直接 WebView 打开，不进详情页。
 bool isWebpageSite(Site s) {
   final n = s.name;
@@ -881,7 +1091,10 @@ class _WebpagePageState extends State<WebpagePage> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: () => _web.reload()),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () => _web.reload(),
+          ),
         ],
       ),
       body: WebViewWidget(controller: _web),
@@ -1206,13 +1419,20 @@ class AppState extends ChangeNotifier {
         await for (final e in dataDir.list()) {
           if (e is File) {
             final name = e.path.split('/').last;
-            if (['port.txt', 'restart.request', 'bundle-path.txt',
-                    'data-path.txt', 'node-error.txt'].contains(name)) {
+            if ([
+              'port.txt',
+              'restart.request',
+              'bundle-path.txt',
+              'data-path.txt',
+              'node-error.txt',
+            ].contains(name)) {
               continue;
             }
             final dst = File('${subDataDir.path}/$name');
             if (!await dst.exists()) {
-              try { await e.copy(dst.path); } catch (_) {}
+              try {
+                await e.copy(dst.path);
+              } catch (_) {}
             }
           }
         }
@@ -1281,12 +1501,10 @@ class AppState extends ChangeNotifier {
 
       setStatus('启动 Node 引擎…');
       // 告诉 bootstrap 当前激活订阅的包目录（切换订阅靠它换包）。
-      await File(
-        '${dataDir.path}/bundle-path.txt',
-      ).writeAsString(bundleDir.path, flush: true);
-      await File(
-        '${dataDir.path}/data-path.txt',
-      ).writeAsString(subDataDir.path, flush: true);
+      await File('${dataDir.path}/bundle-path.txt')
+          .writeAsString(bundleDir.path, flush: true);
+      await File('${dataDir.path}/data-path.txt')
+          .writeAsString(subDataDir.path, flush: true);
       final wasRunning = NodeEngine.started;
       await NodeEngine.start(dataDir.path, bundleDir.path);
       if (wasRunning && (bundleChanged || downloaded)) {
@@ -1371,8 +1589,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     if (n.metrics.axis != Axis.vertical) return false;
     if (n is UserScrollNotification) {
       _navShowTimer?.cancel();
-      if (n.direction == ScrollDirection.reverse &&
-          n.metrics.pixels > 40) {
+      if (n.direction == ScrollDirection.reverse && n.metrics.pixels > 40) {
         _setNavVisible(false);
       } else if (n.direction == ScrollDirection.forward) {
         _setNavVisible(true);
@@ -1470,53 +1687,50 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                   duration: const Duration(milliseconds: 180),
                   child: IgnorePointer(
                     ignoring: !_navVisible,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(25),
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                  child: Container(
-                    height: 50,
-                    decoration: glassDeco(radius: 25, dark: true),
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < icons.length; i++)
-                          Expanded(
-                            child: InkWell(
-                              onTap: () => setState(() {
-                                _tab = i;
-                                _navVisible = true;
-                              }),
-                              borderRadius: BorderRadius.circular(25),
-                              child: Container(
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 5,
-                                ),
-                                decoration: _tab == i
-                                    ? glassDeco(
-                                        radius: 20,
-                                        dark: true,
-                                        tint: const Color(0xFF2F7CF6),
-                                      )
-                                    : const BoxDecoration(
-                                        borderRadius: BorderRadius.all(
-                                          Radius.circular(20),
-                                        ),
-                                      ),
-                                child: Icon(
-                                  icons[i],
-                                  size: 22,
-                                  color: _tab == i
-                                      ? Colors.white
-                                      : Colors.white70,
+                    child: Glass(
+                      radius: 25,
+                      dark: true,
+                      child: SizedBox(
+                        height: 50,
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < icons.length; i++)
+                              Expanded(
+                                child: InkWell(
+                                  onTap: () => setState(() {
+                                    _tab = i;
+                                    _navVisible = true;
+                                  }),
+                                  borderRadius: BorderRadius.circular(25),
+                                  child: Container(
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 5,
+                                    ),
+                                    decoration: _tab == i
+                                        ? glassDeco(
+                                            radius: 20,
+                                            dark: true,
+                                            tint: const Color(0xFF2F7CF6),
+                                          )
+                                        : const BoxDecoration(
+                                            borderRadius: BorderRadius.all(
+                                              Radius.circular(20),
+                                            ),
+                                          ),
+                                    child: Icon(
+                                      icons[i],
+                                      size: 22,
+                                      color: _tab == i
+                                          ? Colors.white
+                                          : Colors.white70,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1835,7 +2049,9 @@ class _HomeTabState extends State<HomeTab> {
           if (v is Map) '${v['n'] ?? ''}',
       ];
       final hit = names
-          .where((n) => n.contains('时间') || n.contains('人气') || n.contains('名称'))
+          .where(
+            (n) => n.contains('时间') || n.contains('人气') || n.contains('名称'),
+          )
           .length;
       if (hit >= 2) return true;
     }
@@ -1849,7 +2065,8 @@ class _HomeTabState extends State<HomeTab> {
     final groups = <Map<String, dynamic>>[];
     for (final g in _filters[_classId] ?? const <Map<String, dynamic>>[]) {
       final sig =
-          '${g['key']}|${[for (final v in (g['value'] as List? ?? const [])) if (v is Map) '${v['n']}=${v['v']}'].join(',')}';
+          '${g['key']}|${[for (final v in (g['value'] as List? ?? const []))
+            if (v is Map) '${v['n']}=${v['v']}'].join(',')}';
       if (seen.add(sig)) groups.add(g);
     }
     return [
@@ -1867,7 +2084,9 @@ class _HomeTabState extends State<HomeTab> {
                     (_extend['${g['key']}'] ?? '${g['init'] ?? ''}') ==
                         '${v['v'] ?? ''}',
                     () {
-                      setState(() => _extend['${g['key']}'] = '${v['v'] ?? ''}');
+                      setState(
+                        () => _extend['${g['key']}'] = '${v['v'] ?? ''}',
+                      );
                       if (_classId != null) {
                         _category(_classId!, keepExtend: true);
                       }
@@ -1933,35 +2152,39 @@ class _HomeTabState extends State<HomeTab> {
                             ),
                           ),
                       ],
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 12,
-                        ),
-                        decoration: glassDeco(radius: 20),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.play_circle_fill,
-                              size: 15,
-                              color: Color(0xFF2F7CF6),
-                            ),
-                            const SizedBox(width: 6),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 180),
-                              child: Text(
-                                site.name,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 14),
+                      child: Glass(
+                        radius: 22,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.play_circle_fill,
+                                size: 15,
+                                color: Color(0xFF2F7CF6),
                               ),
-                            ),
-                            const Icon(
-                              Icons.expand_more,
-                              size: 17,
-                              color: Colors.grey,
-                            ),
-                          ],
+                              const SizedBox(width: 6),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 180,
+                                ),
+                                child: Text(
+                                  site.name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 14),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.expand_more,
+                                size: 17,
+                                color: Colors.grey,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1976,16 +2199,19 @@ class _HomeTabState extends State<HomeTab> {
                           : NodeEngine.normalize('$kBase/homepage');
                       Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => WebPage(title: 'CatPawPlay', url: url),
+                          builder: (_) =>
+                              WebPage(title: 'CatPawPlay', url: url),
                         ),
                       );
                     },
                     borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: glassDeco(radius: 22),
-                      child: const Icon(Icons.public, size: 20),
+                    child: Glass(
+                      radius: 22,
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Icon(Icons.public, size: 20),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1996,11 +2222,13 @@ class _HomeTabState extends State<HomeTab> {
                       ),
                     ),
                     borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: glassDeco(radius: 22),
-                      child: const Icon(Icons.search, size: 19),
+                    child: Glass(
+                      radius: 22,
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Icon(Icons.search, size: 19),
+                      ),
                     ),
                   ),
                 ],
@@ -2224,8 +2452,7 @@ class PosterImage extends StatelessWidget {
   (String, Map<String, String>) get _parsed {
     var url = pic.trim();
     final headers = <String, String>{
-      'User-Agent':
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
     };
     // TVBox 格式：url@Referer=xxx@User-Agent=yyy
     final at = url.indexOf('@');
@@ -2333,7 +2560,10 @@ class PosterCard extends StatelessWidget {
                             cleanLabel(vod.remarks) == '配置' ? '' : vod.remarks,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 10.5, color: Colors.white),
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                         if (_quality.isNotEmpty)
@@ -2397,7 +2627,8 @@ class _DetailPageState extends State<DetailPage> {
   List<Map<String, dynamic>> _cast = [];
 
   String get _name => '${_vod['vod_name'] ?? widget.vod.name}';
-  String get _pic => '${_vod['vod_pic'] ?? _vod['pic'] ?? _vod['img'] ?? _vod['cover'] ?? widget.vod.pic}';
+  String get _pic =>
+      '${_vod['vod_pic'] ?? _vod['pic'] ?? _vod['img'] ?? _vod['cover'] ?? widget.vod.pic}';
   List<Episode> get _eps => _lines[_flag] ?? [];
 
   @override
@@ -3073,512 +3304,547 @@ class _DetailPageState extends State<DetailPage> {
             ),
           ),
           CustomScrollView(
-        slivers: [
-          SliverAppBar(
-            expandedHeight: (MediaQuery.sizeOf(context).height * 0.6)
-                .clamp(460.0, 580.0),
-            pinned: true,
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            foregroundColor: Colors.white,
-            iconTheme: const IconThemeData(color: Colors.white),
-            actionsIconTheme: const IconThemeData(color: Colors.white),
-            leading: Padding(
-              padding: const EdgeInsets.only(left: 10),
-              child: Glass(
-                radius: 19,
-                dark: true,
-                child: SizedBox(
-                  width: 38,
-                  height: 38,
-                  child: IconButton(
-                  padding: EdgeInsets.zero,
-                  icon: const Icon(Icons.arrow_back, size: 20, color: Colors.white),
-                    onPressed: () => Navigator.pop(context),
+            slivers: [
+              SliverAppBar(
+                expandedHeight: (MediaQuery.sizeOf(context).height * 0.6).clamp(
+                  460.0,
+                  580.0,
+                ),
+                pinned: true,
+                backgroundColor: Colors.transparent,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                foregroundColor: Colors.white,
+                iconTheme: const IconThemeData(color: Colors.white),
+                actionsIconTheme: const IconThemeData(color: Colors.white),
+                leading: Padding(
+                  padding: const EdgeInsets.only(left: 10),
+                  child: Glass(
+                    radius: 19,
+                    dark: true,
+                    child: SizedBox(
+                      width: 38,
+                      height: 38,
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(
+                          Icons.arrow_back,
+                          size: 20,
+                          color: Colors.white,
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            actions: [
-              Container(
-                margin: const EdgeInsets.only(right: 12),
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                decoration: glassDeco(radius: 22, dark: true),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: '去片头片尾',
-                      icon: const Icon(Icons.content_cut, size: 20),
-                      onPressed: _showSkipSettings,
-                    ),
-                    IconButton(
-                      tooltip: '匹配 TMDB',
-                      icon: Icon(
-                        Icons.movie_creation_outlined,
-                        size: 20,
-                        color: appState.tmdbBindings.containsKey(_bindKey)
-                            ? const Color(0xFF2F7CF6)
-                            : null,
-                      ),
-                      onPressed: _showTmdbMatch,
-                    ),
-                    IconButton(
-                      tooltip: '追剧',
-                      icon: Icon(
-                        appState.isTracking(widget.site.key, widget.vod.id)
-                            ? Icons.calendar_month
-                            : Icons.calendar_month_outlined,
-                        size: 20,
-                        color:
-                            appState.isTracking(widget.site.key, widget.vod.id)
-                            ? const Color(0xFF2F7CF6)
-                            : null,
-                      ),
-                      onPressed: _toggleTracking,
-                    ),
-                    IconButton(
-                      tooltip: '收藏',
-                      icon: Icon(
-                        fav ? Icons.favorite : Icons.favorite_border,
-                        size: 20,
-                        color: fav ? Colors.red : null,
-                      ),
-                      onPressed: _toggleFavorite,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            flexibleSpace: FlexibleSpaceBar(
-              background: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: 16,
-                    child: Column(
-                      children: [
-                        Text(
-                          _name,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                            shadows: [
-                              Shadow(color: Colors.black87, blurRadius: 12),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          alignment: WrapAlignment.center,
+                actions: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Glass(
+                      radius: 22,
+                      dark: true,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (year.isNotEmpty) _tag(year),
-                            if (score.isNotEmpty && score != '0.0')
-                              _tag('★ $score'),
-                            if (_eps.isNotEmpty) _tag('${_eps.length} ep'),
-                            if (_statusTag.isNotEmpty) _tag(_statusTag),
-                            if ('${_vod['type_name'] ?? ''}'.isNotEmpty)
-                              _tag('${_vod['type_name']}'),
-                            if ('${_vod['vod_area'] ?? ''}'.isNotEmpty)
-                              _tag('${_vod['vod_area']}'),
+                            IconButton(
+                              tooltip: '去片头片尾',
+                              icon: const Icon(Icons.content_cut, size: 20),
+                              onPressed: _showSkipSettings,
+                            ),
+                            IconButton(
+                              tooltip: '匹配 TMDB',
+                              icon: Icon(
+                                Icons.movie_creation_outlined,
+                                size: 20,
+                                color:
+                                    appState.tmdbBindings.containsKey(_bindKey)
+                                    ? const Color(0xFF2F7CF6)
+                                    : null,
+                              ),
+                              onPressed: _showTmdbMatch,
+                            ),
+                            IconButton(
+                              tooltip: '追剧',
+                              icon: Icon(
+                                appState.isTracking(
+                                      widget.site.key,
+                                      widget.vod.id,
+                                    )
+                                    ? Icons.calendar_month
+                                    : Icons.calendar_month_outlined,
+                                size: 20,
+                                color:
+                                    appState.isTracking(
+                                      widget.site.key,
+                                      widget.vod.id,
+                                    )
+                                    ? const Color(0xFF2F7CF6)
+                                    : null,
+                              ),
+                              onPressed: _toggleTracking,
+                            ),
+                            IconButton(
+                              tooltip: '收藏',
+                              icon: Icon(
+                                fav ? Icons.favorite : Icons.favorite_border,
+                                size: 20,
+                                color: fav ? Colors.red : null,
+                              ),
+                              onPressed: _toggleFavorite,
+                            ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ],
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_status.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        _status,
-                        style: const TextStyle(color: Colors.amber),
-                      ),
-                    ),
-                  Builder(
-                    builder: (_) {
-                      final target = _continueTarget;
-                      final h = _historyItem;
-                      final pos = (h?['position'] as num?)?.toInt() ?? 0;
-                      final dur = (h?['duration'] as num?)?.toInt() ?? 0;
-                      final pct = dur > 0 ? pos / dur : 0.0;
-                      String fmt(int sec) =>
-                          '${(sec ~/ 60).toString().padLeft(2, '0')}:${(sec % 60).toString().padLeft(2, '0')}';
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                FilledButton(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF1F6F4A)
-                                        .withValues(alpha: 0.85),
-                                    foregroundColor: Colors.white,
-                                    side: const BorderSide(
-                                      color: Colors.white38,
-                                      width: 0.8,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(28),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 10,
-                                    ),
-                                  ),
-                                  onPressed: target == null
-                                      ? null
-                                      : () => _play(
-                                          target.$3,
-                                          flag: target.$1,
-                                          index: target.$2,
-                                        ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            Icons.play_arrow,
-                                            size: 18,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            target == null
-                                                ? '继续播放'
-                                                : '继续播放 · 第 ${target.$2 + 1} 集',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      if (pos > 0 && dur > 0)
-                                        Text(
-                                          '已播至 ${fmt(pos)} · ${(pct * 100).round()}%',
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: Colors.white70,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                if (pos > 0 && dur > 0) ...[
-                                  const SizedBox(height: 6),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(3),
-                                    child: LinearProgressIndicator(
-                                      value: pct.clamp(0, 1),
-                                      minHeight: 4,
-                                      backgroundColor: Colors.white12,
-                                      color: const Color(0xFF2F7CF6),
-                                    ),
-                                  ),
+                flexibleSpace: FlexibleSpaceBar(
+                  background: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned(
+                        left: 16,
+                        right: 16,
+                        bottom: 16,
+                        child: Column(
+                          children: [
+                            Text(
+                              _name,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                                shadows: [
+                                  Shadow(color: Colors.black87, blurRadius: 12),
                                 ],
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                if (year.isNotEmpty) _tag(year),
+                                if (score.isNotEmpty && score != '0.0')
+                                  _tag('★ $score'),
+                                if (_eps.isNotEmpty) _tag('${_eps.length} ep'),
+                                if (_statusTag.isNotEmpty) _tag(_statusTag),
+                                if ('${_vod['type_name'] ?? ''}'.isNotEmpty)
+                                  _tag('${_vod['type_name']}'),
+                                if ('${_vod['vod_area'] ?? ''}'.isNotEmpty)
+                                  _tag('${_vod['vod_area']}'),
                               ],
                             ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_status.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            _status,
+                            style: const TextStyle(color: Colors.amber),
                           ),
-                          const SizedBox(width: 10),
-                          if (_lines.isNotEmpty)
-                            PopupMenuButton<String>(
-                              color: const Color(0xFF1C1C22),
-                              initialValue: _flag,
-                              onSelected: (v) => setState(() => _flag = v),
-                              itemBuilder: (_) => [
-                                for (final f in _lines.keys)
-                                  PopupMenuItem(
-                                    value: f,
-                                    child: Text(
-                                    '$f (${_lines[f]!.length})',
-                                    style: const TextStyle(color: Colors.white),
-                                  ),
-                                  ),
-                              ],
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 12,
-                                ),
-                                decoration: glassDeco(radius: 24, dark: true),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
+                        ),
+                      Builder(
+                        builder: (_) {
+                          final target = _continueTarget;
+                          final h = _historyItem;
+                          final pos = (h?['position'] as num?)?.toInt() ?? 0;
+                          final dur = (h?['duration'] as num?)?.toInt() ?? 0;
+                          final pct = dur > 0 ? pos / dur : 0.0;
+                          String fmt(int sec) =>
+                              '${(sec ~/ 60).toString().padLeft(2, '0')}:${(sec % 60).toString().padLeft(2, '0')}';
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
-                                    Text(
-                                      '$_flag (${_eps.length})',
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        color: Colors.white,
+                                    FilledButton(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: const Color(0xFF1F6F4A)
+                                            .withValues(alpha: 0.85),
+                                        foregroundColor: Colors.white,
+                                        side: const BorderSide(
+                                          color: Colors.white38,
+                                          width: 0.8,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            28,
+                                          ),
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 10,
+                                        ),
+                                      ),
+                                      onPressed: target == null
+                                          ? null
+                                          : () => _play(
+                                              target.$3,
+                                              flag: target.$1,
+                                              index: target.$2,
+                                            ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Icons.play_arrow,
+                                                size: 18,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                target == null
+                                                    ? '继续播放'
+                                                    : '继续播放 · 第 ${target.$2 + 1} 集',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (pos > 0 && dur > 0)
+                                            Text(
+                                              '已播至 ${fmt(pos)} · ${(pct * 100).round()}%',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.white70,
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
-                                    const Icon(
-                                      Icons.expand_more,
-                                      size: 16,
-                                      color: Colors.white,
-                                    ),
+                                    if (pos > 0 && dur > 0) ...[
+                                      const SizedBox(height: 6),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(3),
+                                        child: LinearProgressIndicator(
+                                          value: pct.clamp(0, 1),
+                                          minHeight: 4,
+                                          backgroundColor: Colors.white12,
+                                          color: const Color(0xFF2F7CF6),
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
+                              const SizedBox(width: 10),
+                              if (_lines.isNotEmpty)
+                                PopupMenuButton<String>(
+                                  color: const Color(0xFF1C1C22),
+                                  initialValue: _flag,
+                                  onSelected: (v) => setState(() => _flag = v),
+                                  itemBuilder: (_) => [
+                                    for (final f in _lines.keys)
+                                      PopupMenuItem(
+                                        value: f,
+                                        child: Text(
+                                          '$f (${_lines[f]!.length})',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 12,
+                                    ),
+                                    decoration: glassDeco(
+                                      radius: 24,
+                                      dark: true,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          '$_flag (${_eps.length})',
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        const Icon(
+                                          Icons.expand_more,
+                                          size: 16,
+                                          color: Colors.white,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                      if (_eps.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            const Text(
+                              '选集',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
                             ),
-                        ],
-                      );
-                    },
-                  ),
-                  if (_eps.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    Row(
-                      children: [
+                            const Spacer(),
+                            TextButton(
+                              onPressed: _showEpisodeDrawer,
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white70,
+                              ),
+                              child: const Text('全部 ›'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 132,
+                          child: ListView.builder(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _eps.length,
+                            itemBuilder: (_, i) {
+                              final ep = _eps[i];
+                              final isCurrent =
+                                  '${_historyItem?['epName'] ?? ''}' == ep.name;
+                              return InkWell(
+                                onTap: () => _play(ep, flag: _flag, index: i),
+                                child: Container(
+                                  width: 168,
+                                  margin: const EdgeInsets.only(right: 10),
+                                  decoration: glassDeco(
+                                    radius: 14,
+                                    dark: true,
+                                    borderColor: isCurrent
+                                        ? const Color(0xFF2F7CF6)
+                                        : null,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                              top: Radius.circular(10),
+                                            ),
+                                        child: Stack(
+                                          children: [
+                                            _backdrop.isEmpty
+                                                ? Container(
+                                                    height: 94,
+                                                    width: 168,
+                                                    color: Colors.grey.shade800,
+                                                  )
+                                                : Image.network(
+                                                    _backdrop,
+                                                    height: 94,
+                                                    width: 168,
+                                                    fit: BoxFit.cover,
+                                                    cacheWidth: 720,
+                                                    errorBuilder: (_, _, _) =>
+                                                        Container(
+                                                          height: 94,
+                                                          width: 168,
+                                                          color: Colors
+                                                              .grey
+                                                              .shade800,
+                                                        ),
+                                                  ),
+                                            if (_seasonLabel.isNotEmpty)
+                                              Positioned(
+                                                left: 6,
+                                                top: 6,
+                                                child: _miniBadge(
+                                                  '$_seasonLabel E${i + 1}',
+                                                  const Color(0xFF2F7CF6),
+                                                ),
+                                              ),
+                                            if (ep.size.isNotEmpty)
+                                              Positioned(
+                                                right: 6,
+                                                top: 6,
+                                                child: _miniBadge(
+                                                  ep.size.replaceAll(' ', ''),
+                                                  Colors.black54,
+                                                ),
+                                              ),
+                                            if (isCurrent)
+                                              const Positioned(
+                                                right: 6,
+                                                bottom: 6,
+                                                child: CircleAvatar(
+                                                  radius: 11,
+                                                  backgroundColor: Color(
+                                                    0xFF2F7CF6,
+                                                  ),
+                                                  child: Icon(
+                                                    Icons.play_arrow,
+                                                    size: 14,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.all(7),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '第 ${i + 1} 集',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                            Text(
+                                              ep.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.white60,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                      if (overview.isNotEmpty) ...[
+                        const SizedBox(height: 18),
                         const Text(
-                          '选集',
+                          '简介',
                           style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.bold,
                             color: Colors.white,
                           ),
                         ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: _showEpisodeDrawer,
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.white70,
+                        const SizedBox(height: 6),
+                        Text(
+                          overview,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            height: 1.5,
                           ),
-                          child: const Text('全部 ›'),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 132,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _eps.length,
-                        itemBuilder: (_, i) {
-                          final ep = _eps[i];
-                          final isCurrent =
-                              '${_historyItem?['epName'] ?? ''}' == ep.name;
-                          return InkWell(
-                            onTap: () => _play(ep, flag: _flag, index: i),
-                            child: Container(
-                              width: 168,
-                              margin: const EdgeInsets.only(right: 10),
-                              decoration: glassDeco(
-                                radius: 14,
-                                dark: true,
-                                borderColor: isCurrent
-                                    ? const Color(0xFF2F7CF6)
-                                    : null,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: const BorderRadius.vertical(
-                                      top: Radius.circular(10),
-                                    ),
-                                    child: Stack(
-                                      children: [
-                                        _backdrop.isEmpty
-                                            ? Container(
-                                                height: 94,
-                                                width: 168,
-                                                color: Colors.grey.shade800,
-                                              )
-                                            : Image.network(
-                                                _backdrop,
-                                                height: 94,
-                                                width: 168,
-                                                fit: BoxFit.cover,
-                                                cacheWidth: 720,
-                                                errorBuilder: (_, _, _) =>
-                                                    Container(
-                                                      height: 94,
-                                                      width: 168,
-                                                      color:
-                                                          Colors.grey.shade800,
-                                                    ),
-                                              ),
-                                        if (_seasonLabel.isNotEmpty)
-                                          Positioned(
-                                            left: 6,
-                                            top: 6,
-                                            child: _miniBadge(
-                                              '$_seasonLabel E${i + 1}',
-                                              const Color(0xFF2F7CF6),
+                      if (_cast.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        const Text(
+                          '演职员',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 96,
+                          child: ListView.builder(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _cast.length,
+                            itemBuilder: (_, i) {
+                              final c = _cast[i];
+                              final p = c['profile_path'];
+                              return Container(
+                                width: 72,
+                                margin: const EdgeInsets.only(right: 10),
+                                child: Column(
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 30,
+                                      backgroundImage: p == null
+                                          ? null
+                                          : NetworkImage(
+                                              TmdbApi.image('$p', 'w185'),
                                             ),
-                                          ),
-                                        if (ep.size.isNotEmpty)
-                                          Positioned(
-                                            right: 6,
-                                            top: 6,
-                                            child: _miniBadge(
-                                              ep.size.replaceAll(' ', ''),
-                                              Colors.black54,
-                                            ),
-                                          ),
-                                        if (isCurrent)
-                                          const Positioned(
-                                            right: 6,
-                                            bottom: 6,
-                                            child: CircleAvatar(
-                                              radius: 11,
-                                              backgroundColor: Color(
-                                                0xFF2F7CF6,
-                                              ),
-                                              child: Icon(
-                                                Icons.play_arrow,
-                                                size: 14,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                          ),
-                                      ],
+                                      child: p == null
+                                          ? const Icon(Icons.person)
+                                          : null,
                                     ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.all(7),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          '第 ${i + 1} 集',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        Text(
-                                          ep.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: Colors.white60,
-                                          ),
-                                        ),
-                                      ],
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      '${c['name'] ?? ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.white,
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                  if (overview.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    const Text(
-                      '简介',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      overview,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        height: 1.5,
-                      ),
-                    ),
-                  ],
-                  if (_cast.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    const Text(
-                      '演职员',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      height: 96,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _cast.length,
-                        itemBuilder: (_, i) {
-                          final c = _cast[i];
-                          final p = c['profile_path'];
-                          return Container(
-                            width: 72,
-                            margin: const EdgeInsets.only(right: 10),
-                            child: Column(
-                              children: [
-                                CircleAvatar(
-                                  radius: 30,
-                                  backgroundImage: p == null
-                                      ? null
-                                      : NetworkImage(
-                                          TmdbApi.image('$p', 'w185'),
-                                        ),
-                                  child: p == null
-                                      ? const Icon(Icons.person)
-                                      : null,
+                                    Text(
+                                      '${c['character'] ?? ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        color: Colors.white60,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  '${c['name'] ?? ''}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11, color: Colors.white),
-                                ),
-                                Text(
-                                  '${c['character'] ?? ''}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    color: Colors.white60,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ] else if (actors.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    const Text(
-                      '演职员',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(actors, style: const TextStyle(color: Colors.white70)),
-                  ],
-                  const SizedBox(height: 40),
-                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ] else if (actors.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        const Text(
+                          '演职员',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          actors,
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                      ],
+                      const SizedBox(height: 40),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
-        ],
+            ],
           ),
         ],
       ),
@@ -3604,10 +3870,7 @@ class _DetailPageState extends State<DetailPage> {
   Widget _tag(String t) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
     decoration: glassDeco(radius: 12, dark: true),
-    child: Text(
-      t,
-      style: const TextStyle(fontSize: 12, color: Colors.white),
-    ),
+    child: Text(t, style: const TextStyle(fontSize: 12, color: Colors.white)),
   );
 }
 
@@ -3771,7 +4034,12 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
-  void _open(String label, String url, {Duration? start, bool keepStage = false}) {
+  void _open(
+    String label,
+    String url, {
+    Duration? start,
+    bool keepStage = false,
+  }) {
     if (!keepStage) _videoStage = 0;
     _openedAt = DateTime.now();
     _videoLogged = false;
@@ -3782,8 +4050,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _props.clear();
     });
     final headers = <String, String>{
-      'User-Agent':
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
       ..._headers,
     };
     _player.open(Media(url, httpHeaders: headers, start: start));
@@ -3822,8 +4089,11 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     if (!mounted) return;
     final start = await _hdrController.awaitVideoOutput();
-    AppLog.info('播放', 'HDR 输出检查: $start, useHdr=$_useHdr, '
-        'video=${_player.state.videoParams.w}x${_player.state.videoParams.h}');
+    AppLog.info(
+      '播放',
+      'HDR 输出检查: $start, useHdr=$_useHdr, '
+          'video=${_player.state.videoParams.w}x${_player.state.videoParams.h}',
+    );
     if (!mounted) return;
     if (start != HdrOutputStart.started) {
       await _hdrController.detach();
@@ -3853,9 +4123,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _skipOutro = p.getInt('skipOutro:${widget.title}') ?? 0;
     _autoSwitch = p.getBool('playerAutoSwitch') ?? true;
     try {
-      final b = await const MethodChannel(
-        'catpaw/node',
-      ).invokeMethod<double>('brightness');
+      final b = await const MethodChannel('catpaw/node')
+          .invokeMethod<double>('brightness');
       if (b != null) {
         _brightness = b;
         _origBrightness = b;
@@ -3869,7 +4138,6 @@ class _PlayerPageState extends State<PlayerPage> {
     await _setProp('sub-scale', cfgNum('subtitleScale', 1.0).toString());
     await _setProp('sub-opacity', cfgNum('subtitleOpacity', 1.0).toString());
   }
-
 
   // 有声无画看门狗：播放推进但无视频尺寸/无视频输出时，
   // 先拆 HDR 切标准输出，再关硬解重开，都从当前进度续播。
@@ -3886,8 +4154,11 @@ class _PlayerPageState extends State<PlayerPage> {
     if (w > 0 && h > 0 && vo.isNotEmpty && vo != 'null') {
       if (!_videoLogged) {
         _videoLogged = true;
-        AppLog.info('播放', '视频输出正常: ${w}x$h vo=$vo '
-            'codec=${_props['video-format']} hwdec=${_props['hwdec-current']} hdr=$_useHdr');
+        AppLog.info(
+          '播放',
+          '视频输出正常: ${w}x$h vo=$vo '
+              'codec=${_props['video-format']} hwdec=${_props['hwdec-current']} hdr=$_useHdr',
+        );
       }
       return;
     }
@@ -3900,7 +4171,10 @@ class _PlayerPageState extends State<PlayerPage> {
         AppLog.warn('播放', '有声无画(w=$w h=$h vo=$vo)，拆 HDR 切标准输出续播');
         await _hdrController.detach();
         if (!mounted) return;
-        setState(() { _useHdr = false; _hdrDecided = true; });
+        setState(() {
+          _useHdr = false;
+          _hdrDecided = true;
+        });
         _toast('画面异常，已切换标准输出');
         _open(_currentLabel, _currentUrl, start: pos, keepStage: true);
       } else {
@@ -3948,9 +4222,8 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     // 电量
     try {
-      final b = await const MethodChannel(
-        'catpaw/node',
-      ).invokeMethod<int>('battery');
+      final b = await const MethodChannel('catpaw/node')
+          .invokeMethod<int>('battery');
       if (b != _battery) {
         _battery = b;
         changed = true;
@@ -4075,9 +4348,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _posSub?.cancel();
     _hudTimer?.cancel();
     if (_origBrightness != null) {
-      const MethodChannel(
-        'catpaw/node',
-      ).invokeMethod('setBrightness', _origBrightness);
+      const MethodChannel('catpaw/node')
+          .invokeMethod('setBrightness', _origBrightness);
     }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -4675,13 +4947,19 @@ class _PlayerPageState extends State<PlayerPage> {
         _armHide();
       },
       borderRadius: BorderRadius.circular(16),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 36),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: active
-            ? glassDeco(radius: 18, dark: true, tint: const Color(0xFF2F7CF6))
-            : glassDeco(radius: 18, dark: true),
-        child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.white)),
+      child: Glass(
+        radius: 18,
+        dark: true,
+        tint: active ? const Color(0xFF2F7CF6) : null,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: Colors.white),
+          ),
+        ),
       ),
     );
   }
@@ -4713,199 +4991,156 @@ class _PlayerPageState extends State<PlayerPage> {
       data: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: Colors.black,
         iconTheme: const IconThemeData(color: Colors.white),
-        textTheme: ThemeData.dark(useMaterial3: true)
-            .textTheme
+        textTheme: ThemeData.dark(useMaterial3: true).textTheme
             .apply(bodyColor: Colors.white, displayColor: Colors.white),
       ),
       child: Scaffold(
         backgroundColor: Colors.black,
         body: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          if (_locked) return;
-          setState(() => _show = !_show);
-          if (_show) _armHide();
-        },
-        onVerticalDragStart: (d) {
-          if (_locked) return;
-          _dragStartX = d.globalPosition.dx;
-          _dragTotalDy = 0;
-          _dragStartBrightness = _brightness;
-          _dragStartRate = _rate;
-          _dragStartVolume = _volume;
-        },
-        onVerticalDragUpdate: (d) {
-          if (_locked) return;
-          _dragTotalDy += d.delta.dy;
-          final w = MediaQuery.of(context).size.width;
-          if (_dragStartX < w / 2) {
-            // 左侧上下滑：亮度（上滑变亮）
-            _brightness = (_dragStartBrightness - _dragTotalDy / 280).clamp(
-              0.05,
-              1.0,
-            );
-            const MethodChannel(
-              'catpaw/node',
-            ).invokeMethod('setBrightness', _brightness);
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (_locked) return;
+            setState(() => _show = !_show);
+            if (_show) _armHide();
+          },
+          onVerticalDragStart: (d) {
+            if (_locked) return;
+            _dragStartX = d.globalPosition.dx;
+            _dragTotalDy = 0;
+            _dragStartBrightness = _brightness;
+            _dragStartRate = _rate;
+            _dragStartVolume = _volume;
+          },
+          onVerticalDragUpdate: (d) {
+            if (_locked) return;
+            _dragTotalDy += d.delta.dy;
+            final w = MediaQuery.of(context).size.width;
+            if (_dragStartX < w / 2) {
+              // 左侧上下滑：亮度（上滑变亮）
+              _brightness = (_dragStartBrightness - _dragTotalDy / 280).clamp(
+                0.05,
+                1.0,
+              );
+              const MethodChannel('catpaw/node')
+                  .invokeMethod('setBrightness', _brightness);
+              _showHud(
+                '亮度 ${(_brightness * 100).round()}%',
+                Icons.brightness_6_outlined,
+                _brightness,
+              );
+            } else {
+              // 右侧上下滑：音量（上滑变大）
+              _volume = (_dragStartVolume - _dragTotalDy / 2.8).clamp(0, 100);
+              _player.setVolume(_volume);
+              _showHud(
+                '音量 ${_volume.round()}%',
+                _volume == 0 ? Icons.volume_off : Icons.volume_up,
+                _volume / 100,
+              );
+            }
+          },
+          onHorizontalDragStart: (d) {
+            if (_locked) return;
+            _dragTotalDx = 0;
+            _dragStartPos = _player.state.position;
+          },
+          onHorizontalDragUpdate: (d) {
+            if (_locked) return;
+            _dragTotalDx += d.delta.dx;
+            final dur = _player.state.duration;
+            if (dur <= Duration.zero) return;
+            final w = MediaQuery.of(context).size.width;
+            final deltaSec = _dragTotalDx / w * dur.inSeconds * 0.5;
+            var target = _dragStartPos + Duration(seconds: deltaSec.round());
+            if (target < Duration.zero) target = Duration.zero;
+            if (target > dur) target = dur;
+            _seekTarget = target;
             _showHud(
-              '亮度 ${(_brightness * 100).round()}%',
-              Icons.brightness_6_outlined,
-              _brightness,
+              '${deltaSec >= 0 ? '+' : ''}${deltaSec.round()}s  ${_fmt(target)} / ${_fmt(dur)}',
+              deltaSec >= 0 ? Icons.fast_forward : Icons.fast_rewind,
+              dur.inMilliseconds > 0
+                  ? target.inMilliseconds / dur.inMilliseconds
+                  : null,
             );
-          } else {
-            // 右侧上下滑：音量（上滑变大）
-            _volume = (_dragStartVolume - _dragTotalDy / 2.8).clamp(0, 100);
-            _player.setVolume(_volume);
-            _showHud(
-              '音量 ${_volume.round()}%',
-              _volume == 0 ? Icons.volume_off : Icons.volume_up,
-              _volume / 100,
+          },
+          onHorizontalDragEnd: (d) {
+            if (_locked) return;
+            if (_dragTotalDx.abs() > 12) _player.seek(_seekTarget);
+          },
+          onDoubleTapDown: (d) {
+            if (_locked) return;
+            final w = MediaQuery.of(context).size.width;
+            final sec = cfgInt('seekSec', 10);
+            final delta = Duration(
+              seconds: d.globalPosition.dx < w / 2 ? -sec : sec,
             );
-          }
-        },
-        onHorizontalDragStart: (d) {
-          if (_locked) return;
-          _dragTotalDx = 0;
-          _dragStartPos = _player.state.position;
-        },
-        onHorizontalDragUpdate: (d) {
-          if (_locked) return;
-          _dragTotalDx += d.delta.dx;
-          final dur = _player.state.duration;
-          if (dur <= Duration.zero) return;
-          final w = MediaQuery.of(context).size.width;
-          final deltaSec = _dragTotalDx / w * dur.inSeconds * 0.5;
-          var target = _dragStartPos + Duration(seconds: deltaSec.round());
-          if (target < Duration.zero) target = Duration.zero;
-          if (target > dur) target = dur;
-          _seekTarget = target;
-          _showHud(
-            '${deltaSec >= 0 ? '+' : ''}${deltaSec.round()}s  ${_fmt(target)} / ${_fmt(dur)}',
-            deltaSec >= 0 ? Icons.fast_forward : Icons.fast_rewind,
-            dur.inMilliseconds > 0
-                ? target.inMilliseconds / dur.inMilliseconds
-                : null,
-          );
-        },
-        onHorizontalDragEnd: (d) {
-          if (_locked) return;
-          if (_dragTotalDx.abs() > 12) _player.seek(_seekTarget);
-        },
-        onDoubleTapDown: (d) {
-          if (_locked) return;
-          final w = MediaQuery.of(context).size.width;
-          final sec = cfgInt('seekSec', 10);
-          final delta = Duration(
-            seconds: d.globalPosition.dx < w / 2 ? -sec : sec,
-          );
-          _player.seek(_player.state.position + delta);
-          _toast(delta.isNegative ? '后退 $sec 秒' : '前进 $sec 秒');
-        },
-        onLongPressStart: (d) {
-          if (_locked) return;
-          // 右边长按才进入倍速调节
-          if (d.globalPosition.dx < MediaQuery.of(context).size.width / 2) {
-            return;
-          }
-          _rateBeforeLongPress = _rate;
-          _longPressStartY = d.globalPosition.dy;
-          setState(() => _rate = 3.0);
-          _player.setRate(3.0);
-          _showHud('倍速 3.0x · 上下滑调节', Icons.speed, 0.75);
-        },
-        onLongPressMoveUpdate: (d) {
-          if (_locked) return;
-          final dy = d.globalPosition.dy - _longPressStartY;
-          final raw = (3.0 - dy / 120).clamp(0.5, 4.0);
-          final snapped = (raw * 4).round() / 4;
-          if (snapped != _rate) {
-            setState(() => _rate = snapped);
-            _player.setRate(snapped);
-          }
-          _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 3.5);
-        },
-        onLongPressEnd: (d) {
-          if (_locked) return;
-          if (!cfgBool('longPressKeepRate', false)) {
-            setState(() => _rate = _rateBeforeLongPress);
-            _player.setRate(_rateBeforeLongPress);
-          }
-          _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 3.5);
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _useHdr
-                ? HdrVideo(
-                    controller: _hdrController,
-                    fit: _fitMode == 0
-                        ? HdrVideoFit.contain
-                        : HdrVideoFit.cover,
-                  )
-                : Video(
-                    controller: _controller,
-                    fit: fit,
-                    controls: (_) => const SizedBox.shrink(),
-                  ),
-            // 手势层盖在原生视频层之上：平台视图可能吞掉点按，
-            // 控件自动隐藏后点不回来。translucent 不挡外层
-            // 拖动/双击/长按手势竞争。
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: () {
-                  if (_locked) return;
-                  setState(() => _show = !_show);
-                  if (_show) _armHide();
-                },
-              ),
-            ),
-            if (_hud.isNotEmpty)
-              Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 14,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(_hudIcon, size: 26, color: Colors.white),
-                      const SizedBox(height: 6),
-                      Text(_hud, style: const TextStyle(fontSize: 13, color: Colors.white)),
-                      if (_hudValue != null) ...[
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: 130,
-                          child: LinearProgressIndicator(
-                            value: _hudValue!.clamp(0.0, 1.0),
-                            minHeight: 3,
-                            color: const Color(0xFF2F7CF6),
-                            backgroundColor: Colors.white24,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+            _player.seek(_player.state.position + delta);
+            _toast(delta.isNegative ? '后退 $sec 秒' : '前进 $sec 秒');
+          },
+          onLongPressStart: (d) {
+            if (_locked) return;
+            // 右边长按才进入倍速调节
+            if (d.globalPosition.dx < MediaQuery.of(context).size.width / 2) {
+              return;
+            }
+            _rateBeforeLongPress = _rate;
+            _longPressStartY = d.globalPosition.dy;
+            setState(() => _rate = 3.0);
+            _player.setRate(3.0);
+            _showHud('倍速 3.0x · 上下滑调节', Icons.speed, 0.75);
+          },
+          onLongPressMoveUpdate: (d) {
+            if (_locked) return;
+            final dy = d.globalPosition.dy - _longPressStartY;
+            final raw = (3.0 - dy / 120).clamp(0.5, 4.0);
+            final snapped = (raw * 4).round() / 4;
+            if (snapped != _rate) {
+              setState(() => _rate = snapped);
+              _player.setRate(snapped);
+            }
+            _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 3.5);
+          },
+          onLongPressEnd: (d) {
+            if (_locked) return;
+            if (!cfgBool('longPressKeepRate', false)) {
+              setState(() => _rate = _rateBeforeLongPress);
+              _player.setRate(_rateBeforeLongPress);
+            }
+            _showHud('倍速 ${_rate}x', Icons.speed, (_rate - 0.5) / 3.5);
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _useHdr
+                  ? HdrVideo(
+                      controller: _hdrController,
+                      fit: _fitMode == 0
+                          ? HdrVideoFit.contain
+                          : HdrVideoFit.cover,
+                    )
+                  : Video(
+                      controller: _controller,
+                      fit: fit,
+                      controls: (_) => const SizedBox.shrink(),
+                    ),
+              // 手势层盖在原生视频层之上：平台视图可能吞掉点按，
+              // 控件自动隐藏后点不回来。translucent 不挡外层
+              // 拖动/双击/长按手势竞争。
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () {
+                    if (_locked) return;
+                    setState(() => _show = !_show);
+                    if (_show) _armHide();
+                  },
                 ),
               ),
-            // 缓冲指示 + 网速
-            StreamBuilder<bool>(
-              stream: _player.stream.buffering,
-              initialData: _player.state.buffering,
-              builder: (_, snap) {
-                if (snap.data != true || _error.isNotEmpty) {
-                  return const SizedBox.shrink();
-                }
-                final speed = double.tryParse(_props['cache-speed'] ?? '') ?? 0;
-                return Center(
+              if (_hud.isNotEmpty)
+                Center(
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
+                      horizontal: 20,
                       vertical: 14,
                     ),
                     decoration: BoxDecoration(
@@ -4915,438 +5150,508 @@ class _PlayerPageState extends State<PlayerPage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const CircularProgressIndicator(strokeWidth: 2.5),
-                        const SizedBox(height: 8),
+                        Icon(_hudIcon, size: 26, color: Colors.white),
+                        const SizedBox(height: 6),
                         Text(
-                          speed > 0
-                              ? '${(speed / 1024).toStringAsFixed(1)} KB/s'
-                              : '加载中…',
-                          style: const TextStyle(fontSize: 12, color: Colors.white),
+                          _hud,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (_hudValue != null) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: 130,
+                            child: LinearProgressIndicator(
+                              value: _hudValue!.clamp(0.0, 1.0),
+                              minHeight: 3,
+                              color: const Color(0xFF2F7CF6),
+                              backgroundColor: Colors.white24,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              // 缓冲指示 + 网速
+              StreamBuilder<bool>(
+                stream: _player.stream.buffering,
+                initialData: _player.state.buffering,
+                builder: (_, snap) {
+                  if (snap.data != true || _error.isNotEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  final speed =
+                      double.tryParse(_props['cache-speed'] ?? '') ?? 0;
+                  return Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 14,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const CircularProgressIndicator(strokeWidth: 2.5),
+                          const SizedBox(height: 8),
+                          Text(
+                            speed > 0
+                                ? '${(speed / 1024).toStringAsFixed(1)} KB/s'
+                                : '加载中…',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (_locked)
+                Positioned(
+                  left: 18,
+                  bottom: 26,
+                  child: _iconBtn(Icons.lock, '解锁', () {
+                    setState(() {
+                      _locked = false;
+                      _show = true;
+                    });
+                  }),
+                ),
+              if (!_show && !_locked)
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  child: IconButton(
+                    icon: const Icon(Icons.arrow_back_ios_new, size: 20),
+                    color: Colors.white,
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.black38,
+                    ),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ),
+              if (_show && !_locked) ...[
+                // 顶栏
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 16, 18),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black54, Colors.transparent],
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.arrow_back_ios_new, size: 20),
+                          color: Colors.white,
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black45,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              _epName.isEmpty
+                                  ? widget.title
+                                  : '${widget.title} · $_epName',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        _iconBtn(
+                          Icons.photo_camera_outlined,
+                          '截图',
+                          _screenshot,
+                        ),
+                        const SizedBox(width: 6),
+                        _iconBtn(Icons.refresh, '刷新', () {
+                          _open(
+                            _currentLabel,
+                            _currentUrl,
+                            start: _player.state.position,
+                          );
+                        }),
+                        const SizedBox(width: 6),
+                        _iconBtn(Icons.picture_in_picture_alt, '画中画', () async {
+                          final ok = await const MethodChannel('catpaw/node')
+                              .invokeMethod<bool>('startPiP', {
+                                'url': _currentUrl,
+                                'headers': _headers,
+                                'position':
+                                    _player.state.position.inMilliseconds,
+                              })
+                              .catchError((_) => false);
+                          if (ok == true) {
+                            _player.pause();
+                          } else {
+                            _toast('画中画启动失败（该片源可能不支持系统播放器）');
+                          }
+                        }),
+                        const SizedBox(width: 6),
+                        _iconBtn(Icons.cast_outlined, '投屏', () {
+                          _toast('投屏：请用系统 AirPlay 镜像，或画中画播放');
+                        }),
+                        const SizedBox(width: 6),
+                        _iconBtn(
+                          Icons.audiotrack_outlined,
+                          '音频',
+                          _showSettings,
+                        ),
+                        const SizedBox(width: 6),
+                        _iconBtn(Icons.subtitles_outlined, '弹幕', () {
+                          setState(() => _danmaku = !_danmaku);
+                          _toast(_danmaku ? '暂无弹幕源' : '弹幕已关');
+                        }),
+                        const SizedBox(width: 6),
+                        _iconBtn(Icons.settings_outlined, '设置', _showSettings),
+                        const SizedBox(width: 12),
+                        Text(
+                          '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}'
+                          '${_battery != null && _battery! >= 0 ? '  电量 $_battery%' : ''}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.white70,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                );
-              },
-            ),
-            if (_locked)
-              Positioned(
-                left: 18,
-                bottom: 26,
-                child: _iconBtn(Icons.lock, '解锁', () {
-                  setState(() {
-                    _locked = false;
-                    _show = true;
-                  });
-                }),
-              ),
-            if (!_show && !_locked)
-              Positioned(
-                top: 8,
-                left: 8,
-                child: IconButton(
-                  icon: const Icon(Icons.arrow_back_ios_new, size: 20),
-                  color: Colors.white,
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.black38,
-                  ),
-                  onPressed: () => Navigator.pop(context),
                 ),
-              ),
-            if (_show && !_locked) ...[
-              // 顶栏
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 16, 18),
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.black54, Colors.transparent],
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back_ios_new, size: 20),
-                        color: Colors.white,
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      Flexible(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 7,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black45,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Text(
-                            _epName.isEmpty
-                                ? widget.title
-                                : '${widget.title} · $_epName',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13, color: Colors.white),
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      _iconBtn(Icons.photo_camera_outlined, '截图', _screenshot),
-                      const SizedBox(width: 6),
-                      _iconBtn(Icons.refresh, '刷新', () {
-                        _open(
-                          _currentLabel,
-                          _currentUrl,
-                          start: _player.state.position,
-                        );
-                      }),
-                      const SizedBox(width: 6),
-                      _iconBtn(Icons.picture_in_picture_alt, '画中画', () async {
-                        final ok = await const MethodChannel('catpaw/node')
-                            .invokeMethod<bool>('startPiP', {
-                              'url': _currentUrl,
-                              'headers': _headers,
-                              'position': _player.state.position.inMilliseconds,
-                            })
-                            .catchError((_) => false);
-                        if (ok == true) {
-                          _player.pause();
-                        } else {
-                          _toast('画中画启动失败（该片源可能不支持系统播放器）');
-                        }
-                      }),
-                      const SizedBox(width: 6),
-                      _iconBtn(Icons.cast_outlined, '投屏', () {
-                        _toast('投屏：请用系统 AirPlay 镜像，或画中画播放');
-                      }),
-                      const SizedBox(width: 6),
-                      _iconBtn(Icons.audiotrack_outlined, '音频', _showSettings),
-                      const SizedBox(width: 6),
-                      _iconBtn(Icons.subtitles_outlined, '弹幕', () {
-                        setState(() => _danmaku = !_danmaku);
-                        _toast(_danmaku ? '暂无弹幕源' : '弹幕已关');
-                      }),
-                      const SizedBox(width: 6),
-                      _iconBtn(Icons.settings_outlined, '设置', _showSettings),
-                      const SizedBox(width: 12),
-                      Text(
-                        '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}'
-                        '${_battery != null && _battery! >= 0 ? '  电量 $_battery%' : ''}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.white70,
-                        ),
-                      ),
-                    ],
-                  ),
+                Positioned(
+                  left: 14,
+                  top: MediaQuery.of(context).size.height / 2 - 22,
+                  child: _iconBtn(Icons.lock_open, '锁屏', () {
+                    setState(() => _locked = true);
+                    _hideTimer?.cancel();
+                  }),
                 ),
-              ),
-              Positioned(
-                left: 14,
-                top: MediaQuery.of(context).size.height / 2 - 22,
-                child: _iconBtn(Icons.lock_open, '锁屏', () {
-                  setState(() => _locked = true);
-                  _hideTimer?.cancel();
-                }),
-              ),
-              Positioned(
-                right: 14,
-                top: MediaQuery.of(context).size.height / 2 - 22,
-                child: _iconBtn(Icons.lock_open, '锁屏', () {
-                  setState(() => _locked = true);
-                  _hideTimer?.cancel();
-                }),
-              ),
-              // 底部区：徽章 + 进度 + 控件
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                      colors: [Colors.black54, Colors.transparent],
+                Positioned(
+                  right: 14,
+                  top: MediaQuery.of(context).size.height / 2 - 22,
+                  child: _iconBtn(Icons.lock_open, '锁屏', () {
+                    setState(() => _locked = true);
+                    _hideTimer?.cancel();
+                  }),
+                ),
+                // 底部区：徽章 + 进度 + 控件
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [Colors.black54, Colors.transparent],
+                      ),
                     ),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          // 左下角片名 + 集名
-                          Flexible(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  widget.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                if (_epName.isNotEmpty)
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            // 左下角片名 + 集名
+                            Flexible(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
                                   Text(
-                                    _epName,
+                                    widget.title,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.white70,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
                                     ),
                                   ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          // 右下角片源徽章
-                          if (_badges.isNotEmpty)
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth:
-                                    MediaQuery.of(context).size.width / 2,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Wrap(
-                                    alignment: WrapAlignment.end,
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    children: [
-                                      for (final b in _badges.where(
-                                        (b) =>
-                                            b.contains('KB/s') ||
-                                            b.contains('MB/s') ||
-                                            b.contains('FPS'),
-                                      ))
-                                        _badgeChip(b),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Wrap(
-                                    alignment: WrapAlignment.end,
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    children: [
-                                      for (final b in _badges.where(
-                                        (b) =>
-                                            !b.contains('KB/s') &&
-                                            !b.contains('MB/s') &&
-                                            !b.contains('FPS'),
-                                      ))
-                                        _badgeChip(b),
-                                    ],
-                                  ),
+                                  if (_epName.isNotEmpty)
+                                    Text(
+                                      _epName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.white70,
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
-                        ],
-                      ),
-                      StreamBuilder<Duration>(
-                        stream: _player.stream.position,
-                        initialData: _player.state.position,
-                        builder: (_, snap) {
-                          final pos = _seeking
-                              ? _seekTarget
-                              : (snap.data ?? Duration.zero);
-                          final dur = _player.state.duration;
-                          final max = dur.inMilliseconds.toDouble();
-                          return Row(
-                            children: [
-                              Text(
-                                _fmt(pos),
-                                style: const TextStyle(fontSize: 11, color: Colors.white),
-                              ),
-                              Expanded(
-                                child: SliderTheme(
-                                  data: SliderTheme.of(context).copyWith(
-                                    trackHeight: 3,
-                                    thumbShape: const RoundSliderThumbShape(
-                                      enabledThumbRadius: 7,
+                            const SizedBox(width: 16),
+                            // 右下角片源徽章
+                            if (_badges.isNotEmpty)
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth:
+                                      MediaQuery.of(context).size.width / 2,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Wrap(
+                                      alignment: WrapAlignment.end,
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        for (final b in _badges.where(
+                                          (b) =>
+                                              b.contains('KB/s') ||
+                                              b.contains('MB/s') ||
+                                              b.contains('FPS'),
+                                        ))
+                                          _badgeChip(b),
+                                      ],
                                     ),
-                                    activeTrackColor: const Color(0xFF2F7CF6),
-                                    inactiveTrackColor: Colors.white24,
-                                  ),
-                                  child: Slider(
-                                    value: max > 0
-                                        ? pos.inMilliseconds.toDouble().clamp(
-                                            0,
-                                            max,
-                                          )
-                                        : 0,
-                                    max: max > 0 ? max : 1,
-                                    onChanged: max > 0
-                                        ? (v) => setState(() {
-                                            _seeking = true;
-                                            _seekTarget = Duration(
-                                              milliseconds: v.round(),
-                                            );
-                                          })
-                                        : null,
-                                    onChangeEnd: (v) {
-                                      _player.seek(
-                                        Duration(milliseconds: v.round()),
-                                      );
-                                      setState(() => _seeking = false);
-                                      _armHide();
-                                    },
-                                  ),
+                                    const SizedBox(height: 4),
+                                    Wrap(
+                                      alignment: WrapAlignment.end,
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        for (final b in _badges.where(
+                                          (b) =>
+                                              !b.contains('KB/s') &&
+                                              !b.contains('MB/s') &&
+                                              !b.contains('FPS'),
+                                        ))
+                                          _badgeChip(b),
+                                      ],
+                                    ),
+                                  ],
                                 ),
                               ),
-                              Text(
-                                dur > pos ? '-${_fmt(dur - pos)}' : _fmt(dur),
-                                style: const TextStyle(fontSize: 11, color: Colors.white),
+                          ],
+                        ),
+                        StreamBuilder<Duration>(
+                          stream: _player.stream.position,
+                          initialData: _player.state.position,
+                          builder: (_, snap) {
+                            final pos = _seeking
+                                ? _seekTarget
+                                : (snap.data ?? Duration.zero);
+                            final dur = _player.state.duration;
+                            final max = dur.inMilliseconds.toDouble();
+                            return Row(
+                              children: [
+                                Text(
+                                  _fmt(pos),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 3,
+                                      thumbShape: const RoundSliderThumbShape(
+                                        enabledThumbRadius: 7,
+                                      ),
+                                      activeTrackColor: const Color(0xFF2F7CF6),
+                                      inactiveTrackColor: Colors.white24,
+                                    ),
+                                    child: Slider(
+                                      value: max > 0
+                                          ? pos.inMilliseconds.toDouble().clamp(
+                                              0,
+                                              max,
+                                            )
+                                          : 0,
+                                      max: max > 0 ? max : 1,
+                                      onChanged: max > 0
+                                          ? (v) => setState(() {
+                                              _seeking = true;
+                                              _seekTarget = Duration(
+                                                milliseconds: v.round(),
+                                              );
+                                            })
+                                          : null,
+                                      onChangeEnd: (v) {
+                                        _player.seek(
+                                          Duration(milliseconds: v.round()),
+                                        );
+                                        setState(() => _seeking = false);
+                                        _armHide();
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  dur > pos ? '-${_fmt(dur - pos)}' : _fmt(dur),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                        Row(
+                          children: [
+                            StreamBuilder<bool>(
+                              stream: _player.stream.playing,
+                              initialData: _player.state.playing,
+                              builder: (_, snap) => IconButton(
+                                color: Colors.white,
+                                iconSize: 30,
+                                icon: Icon(
+                                  snap.data == true
+                                      ? Icons.pause_circle_filled
+                                      : Icons.play_circle_filled,
+                                ),
+                                onPressed: () {
+                                  _player.playOrPause();
+                                  _armHide();
+                                },
                               ),
-                            ],
-                          );
-                        },
-                      ),
-                      Row(
-                        children: [
-                          StreamBuilder<bool>(
-                            stream: _player.stream.playing,
-                            initialData: _player.state.playing,
-                            builder: (_, snap) => IconButton(
+                            ),
+                            IconButton(
                               color: Colors.white,
-                              iconSize: 30,
-                              icon: Icon(
-                                snap.data == true
-                                    ? Icons.pause_circle_filled
-                                    : Icons.play_circle_filled,
-                              ),
-                              onPressed: () {
-                                _player.playOrPause();
-                                _armHide();
+                              tooltip: '上一集',
+                              icon: const Icon(Icons.skip_previous),
+                              onPressed: _epIndex > 0
+                                  ? () => _switchEpisode(_flag, _epIndex - 1)
+                                  : null,
+                            ),
+                            IconButton(
+                              color: Colors.white,
+                              tooltip: '下一集',
+                              icon: const Icon(Icons.skip_next),
+                              onPressed: _epIndex + 1 < _eps.length
+                                  ? () => _switchEpisode(_flag, _epIndex + 1)
+                                  : null,
+                            ),
+                            _pill(
+                              _skipIntro > 0
+                                  ? '片头 ${_fmt(Duration(seconds: _skipIntro))}'
+                                  : '记片头',
+                              () async {
+                                final sec = _player.state.position.inSeconds;
+                                final p = await SharedPreferences.getInstance();
+                                if (_skipIntro > 0 && sec < 3) {
+                                  await p.remove('skipIntro:${widget.title}');
+                                  setState(() => _skipIntro = 0);
+                                  _toast('已清除片头标记');
+                                } else {
+                                  await p.setInt(
+                                    'skipIntro:${widget.title}',
+                                    sec,
+                                  );
+                                  setState(() => _skipIntro = sec);
+                                  _toast(
+                                    '已记片头 ${_fmt(Duration(seconds: sec))}，下次自动跳过',
+                                  );
+                                }
                               },
                             ),
-                          ),
-                          IconButton(
-                            color: Colors.white,
-                            tooltip: '上一集',
-                            icon: const Icon(Icons.skip_previous),
-                            onPressed: _epIndex > 0
-                                ? () => _switchEpisode(_flag, _epIndex - 1)
-                                : null,
-                          ),
-                          IconButton(
-                            color: Colors.white,
-                            tooltip: '下一集',
-                            icon: const Icon(Icons.skip_next),
-                            onPressed: _epIndex + 1 < _eps.length
-                                ? () => _switchEpisode(_flag, _epIndex + 1)
-                                : null,
-                          ),
-                          _pill(
-                            _skipIntro > 0
-                                ? '片头 ${_fmt(Duration(seconds: _skipIntro))}'
-                                : '记片头',
-                            () async {
-                              final sec = _player.state.position.inSeconds;
-                              final p = await SharedPreferences.getInstance();
-                              if (_skipIntro > 0 && sec < 3) {
-                                await p.remove('skipIntro:${widget.title}');
-                                setState(() => _skipIntro = 0);
-                                _toast('已清除片头标记');
-                              } else {
-                                await p.setInt(
-                                  'skipIntro:${widget.title}',
-                                  sec,
-                                );
-                                setState(() => _skipIntro = sec);
-                                _toast(
-                                  '已记片头 ${_fmt(Duration(seconds: sec))}，下次自动跳过',
-                                );
-                              }
-                            },
-                          ),
-                          const Spacer(),
-                          _pill('弹', () {
-                            setState(() => _danmaku = !_danmaku);
-                            _toast(_danmaku ? '暂无弹幕源' : '弹幕已关');
-                          }, active: _danmaku),
-                          const SizedBox(width: 8),
-                          if (_eps.isNotEmpty) ...[
-                            _pill('选集', _showEpisodes),
+                            const Spacer(),
+                            _pill('弹', () {
+                              setState(() => _danmaku = !_danmaku);
+                              _toast(_danmaku ? '暂无弹幕源' : '弹幕已关');
+                            }, active: _danmaku),
                             const SizedBox(width: 8),
+                            if (_eps.isNotEmpty) ...[
+                              _pill('选集', _showEpisodes),
+                              const SizedBox(width: 8),
+                            ],
+                            _pill(_currentLabel, _showQualities),
+                            const SizedBox(width: 8),
+                            _pill('${_rate}x', _showSettings),
                           ],
-                          _pill(_currentLabel, _showQualities),
-                          const SizedBox(width: 8),
-                          _pill('${_rate}x', _showSettings),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
-            if (_error.isNotEmpty)
-              Center(
-                child: Container(
-                  margin: const EdgeInsets.all(24),
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: Colors.black87,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.error_outline,
-                        color: Colors.redAccent,
-                        size: 36,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        '播放出错：$_error',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.redAccent),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: () => _open(_currentLabel, _currentUrl),
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('重试播放'),
-                          ),
-                          const SizedBox(width: 10),
-                          OutlinedButton(
-                            onPressed: () =>
-                                Navigator.of(context).pushReplacement(
-                                  MaterialPageRoute(
-                                    builder: (_) => WebPage(
-                                      title: widget.title,
-                                      url: _currentUrl,
+              ],
+              if (_error.isNotEmpty)
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.black87,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.error_outline,
+                          color: Colors.redAccent,
+                          size: 36,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '播放出错：$_error',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.redAccent),
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: () =>
+                                  _open(_currentLabel, _currentUrl),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('重试播放'),
+                            ),
+                            const SizedBox(width: 10),
+                            OutlinedButton(
+                              onPressed: () => Navigator.of(context)
+                                  .pushReplacement(
+                                    MaterialPageRoute(
+                                      builder: (_) => WebPage(
+                                        title: widget.title,
+                                        url: _currentUrl,
+                                      ),
                                     ),
                                   ),
-                                ),
-                            child: const Text('用 WebView 打开'),
-                          ),
-                        ],
-                      ),
-                    ],
+                              child: const Text('用 WebView 打开'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
           ),
         ),
       ),
@@ -5438,8 +5743,7 @@ class _WebPageState extends State<WebPage> {
       body: Stack(
         children: [
           WebViewWidget(controller: _ctrl),
-          if (_loading)
-            const Center(child: CircularProgressIndicator()),
+          if (_loading) const Center(child: CircularProgressIndicator()),
           if (_error.isNotEmpty && !_loading)
             Center(
               child: Padding(
@@ -5711,9 +6015,9 @@ class TmdbApi {
     Map<String, String> params = const {},
   ]) async {
     final query = {'api_key': appState.tmdbKey, 'language': 'zh-CN', ...params};
-    final url = Uri.parse(
-      '$apiBase/$path',
-    ).replace(queryParameters: query).toString();
+    final url = Uri.parse('$apiBase/$path')
+        .replace(queryParameters: query)
+        .toString();
     final cacheKey = '$path?${Uri(queryParameters: params).query}';
     if (_cache.containsKey(cacheKey)) return _cache[cacheKey];
     final flying = _inflight[cacheKey];
@@ -5815,9 +6119,8 @@ class _TmdbTabState extends State<TmdbTab> {
       '${m['release_date'] ?? m['first_air_date'] ?? ''}'.split('-').first;
 
   void _openTmdb(Map<String, dynamic> m) {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => TmdbDetailPage(item: m)));
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => TmdbDetailPage(item: m)));
   }
 
   Widget _posterCard(Map<String, dynamic> m, {double width = 110}) {
@@ -6581,9 +6884,8 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
                 onPressed: () {
                   TmdbApi.clearCache();
                   setState(() {});
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(const SnackBar(content: Text('缓存已清理')));
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(const SnackBar(content: Text('缓存已清理')));
                 },
                 child: const Text('清理'),
               ),
@@ -6741,77 +7043,84 @@ class TmdbDetailPage extends StatelessWidget {
             children: [
               SizedBox(height: MediaQuery.sizeOf(context).height * 0.42),
               Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                    shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '★ ${(item['vote_average'] as num? ?? 0).toStringAsFixed(1)}  ${item['release_date'] ?? item['first_air_date'] ?? ''}',
-                  style: const TextStyle(color: Colors.amber),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '${item['overview'] ?? ''}',
-                  style: const TextStyle(color: Colors.white70, height: 1.5),
-                ),
-                const SizedBox(height: 20),
-                const Text(
-                  '在站源中搜索播放',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (appState.sites.isEmpty)
-                  const Text('站源未就绪', style: TextStyle(color: Colors.white60))
-                else
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final s in [
-                        ...appState.sites.where(
-                          (x) => appState.tmdbConfig.preferredSites.contains(
-                            x.key,
-                          ),
-                        ),
-                        ...appState.sites.where(
-                          (x) => !appState.tmdbConfig.preferredSites.contains(
-                            x.key,
-                          ),
-                        ),
-                      ].take(12))
-                        OutlinedButton(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  SiteSearchPage(site: s, keyword: title),
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        shadows: [
+                          Shadow(color: Colors.black87, blurRadius: 12),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '★ ${(item['vote_average'] as num? ?? 0).toStringAsFixed(1)}  ${item['release_date'] ?? item['first_air_date'] ?? ''}',
+                      style: const TextStyle(color: Colors.amber),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '${item['overview'] ?? ''}',
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    const Text(
+                      '在站源中搜索播放',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (appState.sites.isEmpty)
+                      const Text(
+                        '站源未就绪',
+                        style: TextStyle(color: Colors.white60),
+                      )
+                    else
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final s in [
+                            ...appState.sites.where(
+                              (x) => appState.tmdbConfig.preferredSites
+                                  .contains(x.key),
                             ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: Colors.white38),
-                            backgroundColor:
-                                Colors.black.withValues(alpha: 0.35),
-                          ),
-                          child: Text(s.name),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
+                            ...appState.sites.where(
+                              (x) => !appState.tmdbConfig.preferredSites
+                                  .contains(x.key),
+                            ),
+                          ].take(12))
+                            OutlinedButton(
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      SiteSearchPage(site: s, keyword: title),
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: Colors.white38),
+                                backgroundColor: Colors.black.withValues(
+                                  alpha: 0.35,
+                                ),
+                              ),
+                              child: Text(s.name),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -7400,7 +7709,10 @@ class _TrackingTabState extends State<TrackingTab> {
                             ),
                             child: Text(
                               '+$newEps 新集',
-                              style: const TextStyle(fontSize: 11, color: Colors.white),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         IconButton(
@@ -7679,9 +7991,9 @@ class _LibraryTabState extends State<LibraryTab> {
 (String, String) extractShareLink(String text) {
   final m = RegExp(r'https?://[^\s<>"）)]+').firstMatch(text);
   var link = (m?.group(0) ?? text.trim()).replaceAll(RegExp(r'[，。；]+$'), '');
-  final pwd = RegExp(
-    r'(?:提取码|密码|pwd)[：:\s]*([A-Za-z0-9]{4})',
-  ).firstMatch(text)?.group(1);
+  final pwd = RegExp(r'(?:提取码|密码|pwd)[：:\s]*([A-Za-z0-9]{4})')
+      .firstMatch(text)
+      ?.group(1);
   if (pwd != null && !link.contains('pwd=')) {
     link += '${link.contains('?') ? '&' : '?'}pwd=$pwd';
   }
