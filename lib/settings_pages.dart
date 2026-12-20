@@ -274,22 +274,6 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               setDivider(),
               setRow(
-                Icons.public,
-                '源包功能',
-                activeSub.isEmpty
-                    ? '当前订阅包的通用配置/AI助手/Cookie备份'
-                    : '随当前订阅「${activeSub['name']}」走 · 通用配置/AI助手/Cookie备份',
-                () async {
-                  await appState.ensureService();
-                  if (!context.mounted) return;
-                  final url = appState.homePageUrl.isNotEmpty
-                      ? appState.homePageUrl
-                      : NodeEngine.normalize('$kBase/homepage');
-                  pushPage(context, WebPage(title: '源包功能', url: url));
-                },
-              ),
-              setDivider(),
-              setRow(
                 Icons.list_alt_outlined,
                 '站源列表设置',
                 activeSub.isEmpty
