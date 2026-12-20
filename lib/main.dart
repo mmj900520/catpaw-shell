@@ -524,11 +524,21 @@ ThemeData shellTheme(Brightness brightness) {
     scaffoldBackgroundColor: Colors.transparent,
     colorScheme: (dark ? const ColorScheme.dark() : const ColorScheme.light())
         .copyWith(primary: accent, surface: surface),
+    // 全框架液态玻璃：顶栏/卡片/按钮/弹窗/菜单统一半透明+高光边，
+    // 透出环境光晕背景；浮层真模糊由 Glass 组件负责。
     appBarTheme: AppBarTheme(
-      backgroundColor: Colors.transparent,
+      backgroundColor: (dark ? Colors.white : Colors.white).withValues(
+        alpha: dark ? 0.07 : 0.42,
+      ),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       centerTitle: true,
+      shape: Border(
+        bottom: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.28 : 0.75),
+          width: 0.9,
+        ),
+      ),
       titleTextStyle: TextStyle(
         fontSize: 16,
         fontWeight: FontWeight.w600,
@@ -536,7 +546,111 @@ ThemeData shellTheme(Brightness brightness) {
       ),
       iconTheme: IconThemeData(color: dark ? Colors.white : Colors.black87),
     ),
-    cardColor: surface,
+    cardColor: surface.withValues(alpha: dark ? 0.55 : 0.62),
+    cardTheme: CardThemeData(
+      color: surface.withValues(alpha: dark ? 0.55 : 0.62),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.30 : 0.80),
+          width: 0.9,
+        ),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: accent.withValues(alpha: 0.78),
+        foregroundColor: Colors.white,
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: 0.55),
+          width: 0.9,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: (dark ? Colors.white : Colors.white).withValues(
+          alpha: dark ? 0.16 : 0.55,
+        ),
+        foregroundColor: dark ? Colors.white : Colors.black87,
+        elevation: 0,
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.38 : 0.85),
+          width: 0.9,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        backgroundColor: Colors.white.withValues(alpha: dark ? 0.08 : 0.35),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.40 : 0.85),
+          width: 0.9,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: surface.withValues(alpha: dark ? 0.88 : 0.92),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.35 : 0.85),
+          width: 1,
+        ),
+      ),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: surface.withValues(alpha: dark ? 0.90 : 0.94),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.32 : 0.85),
+          width: 1,
+        ),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: surface.withValues(alpha: dark ? 0.92 : 0.95),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.30 : 0.80),
+          width: 0.9,
+        ),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: Colors.white.withValues(alpha: dark ? 0.12 : 0.45),
+      selectedColor: accent.withValues(alpha: 0.78),
+      side: BorderSide(
+        color: Colors.white.withValues(alpha: dark ? 0.32 : 0.80),
+        width: 0.9,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: Colors.white.withValues(alpha: dark ? 0.10 : 0.45),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.32 : 0.80),
+        ),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.32 : 0.80),
+        ),
+      ),
+    ),
     dividerColor: dark ? Colors.white12 : Colors.black12,
   );
 }
@@ -2923,7 +3037,7 @@ class _DetailPageState extends State<DetailPage> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF17171E),
+      backgroundColor: const Color(0xE617171E),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => Padding(
           padding: EdgeInsets.fromLTRB(
@@ -3045,7 +3159,7 @@ class _DetailPageState extends State<DetailPage> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF17171E),
+      backgroundColor: const Color(0xE617171E),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           if (results.isEmpty && !searching) {
@@ -3207,7 +3321,7 @@ class _DetailPageState extends State<DetailPage> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF17171E),
+      backgroundColor: const Color(0xE617171E),
       builder: (_) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.7,
@@ -3479,7 +3593,7 @@ class _DetailPageState extends State<DetailPage> {
                                     FilledButton(
                                       style: FilledButton.styleFrom(
                                         backgroundColor: const Color(0xFF1F6F4A)
-                                            .withValues(alpha: 0.85),
+                                            .withValues(alpha: 0.62),
                                         foregroundColor: Colors.white,
                                         side: const BorderSide(
                                           color: Colors.white38,
@@ -4924,19 +5038,20 @@ class _PlayerPageState extends State<PlayerPage> {
 
   // ---------- 控件 ----------
   Widget _iconBtn(IconData icon, String tip, VoidCallback onTap) {
-    return IconButton(
-      tooltip: tip,
-      iconSize: 21,
-      visualDensity: VisualDensity.compact,
-      style: IconButton.styleFrom(
-        backgroundColor: Colors.black38,
-        foregroundColor: Colors.white,
+    return Glass(
+      radius: 20,
+      dark: true,
+      child: IconButton(
+        tooltip: tip,
+        iconSize: 21,
+        visualDensity: VisualDensity.compact,
+        style: IconButton.styleFrom(foregroundColor: Colors.white),
+        icon: Icon(icon),
+        onPressed: () {
+          onTap();
+          _armHide();
+        },
       ),
-      icon: Icon(icon),
-      onPressed: () {
-        onTap();
-        _armHide();
-      },
     );
   }
 
