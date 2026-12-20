@@ -274,25 +274,6 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               setDivider(),
               setRow(
-                Icons.list_alt_outlined,
-                '站源列表设置',
-                activeSub.isEmpty
-                    ? '通用配置 · 当前订阅包的站源管理'
-                    : '通用配置 · 随当前订阅「${activeSub['name']}」走',
-                () async {
-                  await appState.ensureService();
-                  if (!context.mounted) return;
-                  pushPage(
-                    context,
-                    WebPage(
-                      title: '站源列表设置',
-                      url: NodeEngine.normalize('$kBase/website'),
-                    ),
-                  );
-                },
-              ),
-              setDivider(),
-              setRow(
                 Icons.live_tv_outlined,
                 '直播',
                 '直播源与全局 EPG、屏蔽分类 · ${appState.liveSources.length} 个源',
