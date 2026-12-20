@@ -78,7 +78,7 @@ Widget setGroupLabel(String t) => Padding(
 Widget setCard(List<Widget> children) => Container(
   margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
   decoration: BoxDecoration(
-    color: const Color(0xFF1A1A1E),
+    color: shellSurface(),
     borderRadius: BorderRadius.circular(14),
   ),
   child: Column(children: children),
@@ -591,7 +591,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1A1A1E),
+                  color: shellSurface(),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
                     color: sub['active'] == true
@@ -893,7 +893,7 @@ class _LiveSettingsPageState extends State<LiveSettingsPage> {
             Container(
               margin: const EdgeInsets.only(bottom: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1E),
+                color: shellSurface(),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: ListTile(
@@ -1478,7 +1478,7 @@ class _MediaServersPageState extends State<MediaServersPage> {
             Container(
               margin: const EdgeInsets.only(bottom: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1E),
+                color: shellSurface(),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: ListTile(
@@ -2289,7 +2289,7 @@ class _TabOrderPageState extends State<TabOrderPage> {
                   key: ValueKey(id),
                   margin: const EdgeInsets.only(bottom: 8),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1A1A1E),
+                    color: shellSurface(),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: ListTile(
@@ -2665,7 +2665,77 @@ class _ThemePageState extends State<ThemePage> {
       body: ListView(
         padding: const EdgeInsets.only(top: 12, bottom: 40),
         children: [
-          setGroupLabel('配色'),
+          setGroupLabel('外观模式'),
+          setCard([
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'dark', label: Text('深色')),
+                  ButtonSegment(value: 'light', label: Text('浅色')),
+                  ButtonSegment(value: 'system', label: Text('跟随系统')),
+                ],
+                selected: {cfgStr('themeMode', 'dark')},
+                onSelectionChanged: (v) async {
+                  await setCfg('themeMode', v.first);
+                  setState(() {});
+                },
+              ),
+            ),
+          ]),
+          setGroupLabel('主题配色'),
+          setCard([
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 14,
+                children: [
+                  for (final p in kThemePresets)
+                    InkWell(
+                      onTap: () async {
+                        await setCfg('themePreset', p.id);
+                        await setCfg('accent', p.accent);
+                        setState(() {});
+                      },
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              gradient: LinearGradient(
+                                colors: [
+                                  Color(p.darkSurface),
+                                  Color(p.accent),
+                                ],
+                              ),
+                              border: Border.all(
+                                color: currentPreset().id == p.id
+                                    ? Color(p.accent)
+                                    : Colors.transparent,
+                                width: 2.5,
+                              ),
+                            ),
+                            child: currentPreset().id == p.id
+                                ? const Icon(
+                                    Icons.check,
+                                    size: 20,
+                                    color: Colors.white,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(p.name, style: const TextStyle(fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ]),
+          setGroupLabel('强调色'),
           setCard([
             Padding(
               padding: const EdgeInsets.all(16),
@@ -2689,7 +2759,7 @@ class _ThemePageState extends State<ThemePage> {
                               shape: BoxShape.circle,
                               border: Border.all(
                                 color: accent == value
-                                    ? Colors.white
+                                    ? Color(value)
                                     : Colors.transparent,
                                 width: 2.5,
                               ),
@@ -2723,7 +2793,7 @@ class _ThemePageState extends State<ThemePage> {
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: Text(
-                '深色主题固定（海报墙观感），配色与字号即时生效。',
+                '外观模式/主题/强调色/字号即时生效；播放器界面恒深色。',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
             ),
@@ -3042,7 +3112,7 @@ class _SnifferPageState extends State<SnifferPage> {
               constraints: const BoxConstraints(maxHeight: 180),
               margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
               decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1E),
+                color: shellSurface(),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: ListView.builder(

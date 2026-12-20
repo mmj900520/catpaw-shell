@@ -161,6 +161,101 @@ class AppLog {
 }
 
 
+
+// ============================================================
+// 主题：多配色预设（深/浅各一套底色）+ 外观模式跟随系统可选。
+// 播放器/海报徽章恒深色，不随主题变。
+// ============================================================
+class ThemePreset {
+  const ThemePreset(
+    this.id,
+    this.name,
+    this.accent,
+    this.darkScaffold,
+    this.darkSurface,
+    this.lightScaffold,
+    this.lightSurface,
+  );
+  final String id;
+  final String name;
+  final int accent;
+  final int darkScaffold;
+  final int darkSurface;
+  final int lightScaffold;
+  final int lightSurface;
+}
+
+const kThemePresets = <ThemePreset>[
+  ThemePreset('midnight', '深空黑', 0xFF2F7CF6, 0xFF000000, 0xFF1A1A1E, 0xFFF4F4F6, 0xFFFFFFFF),
+  ThemePreset('ocean', '深海蓝', 0xFF0EA5E9, 0xFF06121F, 0xFF0E2233, 0xFFEFF6FC, 0xFFFFFFFF),
+  ThemePreset('violet', '紫夜', 0xFF8B5CF6, 0xFF120A24, 0xFF20153D, 0xFFF5F1FD, 0xFFFFFFFF),
+  ThemePreset('forest', '墨绿', 0xFF22C55E, 0xFF06150D, 0xFF10241A, 0xFFEFF7F1, 0xFFFFFFFF),
+  ThemePreset('amber', '暖橙', 0xFFF97316, 0xFF1A0F06, 0xFF2A1B0E, 0xFFFBF4EC, 0xFFFFFFFF),
+  ThemePreset('sakura', '樱粉', 0xFFEC4899, 0xFF1C0A14, 0xFF2D1424, 0xFFFDF1F6, 0xFFFFFFFF),
+];
+
+ThemePreset currentPreset() {
+  final id = appState.cfg['themePreset'];
+  return kThemePresets.firstWhere(
+    (p) => p.id == id,
+    orElse: () => kThemePresets.first,
+  );
+}
+
+/// 外观模式：dark（默认，保持原观感）/ light / system 跟随系统
+ThemeMode currentThemeMode() => switch (appState.cfg['themeMode']) {
+  'light' => ThemeMode.light,
+  'system' => ThemeMode.system,
+  _ => ThemeMode.dark,
+};
+
+bool shellIsDark() => switch (currentThemeMode()) {
+  ThemeMode.dark => true,
+  ThemeMode.light => false,
+  ThemeMode.system =>
+    ui.PlatformDispatcher.instance.platformBrightness == Brightness.dark,
+};
+
+Color shellScaffold() {
+  final p = currentPreset();
+  return Color(shellIsDark() ? p.darkScaffold : p.lightScaffold);
+}
+
+Color shellSurface() {
+  final p = currentPreset();
+  return Color(shellIsDark() ? p.darkSurface : p.lightSurface);
+}
+
+ThemeData shellTheme(Brightness brightness) {
+  final p = currentPreset();
+  final dark = brightness == Brightness.dark;
+  final scaffold = Color(dark ? p.darkScaffold : p.lightScaffold);
+  final surface = Color(dark ? p.darkSurface : p.lightSurface);
+  final accent = Color(cfgInt('accent', p.accent));
+  final base = dark
+      ? ThemeData.dark(useMaterial3: true)
+      : ThemeData.light(useMaterial3: true);
+  return base.copyWith(
+    scaffoldBackgroundColor: scaffold,
+    colorScheme: (dark ? const ColorScheme.dark() : const ColorScheme.light())
+        .copyWith(primary: accent, surface: surface),
+    appBarTheme: AppBarTheme(
+      backgroundColor: scaffold,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      centerTitle: true,
+      titleTextStyle: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        color: dark ? Colors.white : Colors.black87,
+      ),
+      iconTheme: IconThemeData(color: dark ? Colors.white : Colors.black87),
+    ),
+    cardColor: surface,
+    dividerColor: dark ? Colors.white12 : Colors.black12,
+  );
+}
+
 const String kDefaultSourceUrl =
     'https://raw.githubusercontent.com/mmj900520/catpaw-uzn/refs/heads/main/dist/index.js.md5';
 const String kDefaultSourceName = '小蛋源';
@@ -289,23 +384,9 @@ class ShellApp extends StatelessWidget {
             child: child ?? const SizedBox(),
           );
         },
-        theme: ThemeData.dark(useMaterial3: true).copyWith(
-          scaffoldBackgroundColor: Colors.black,
-          colorScheme: ColorScheme.dark(
-            primary: Color(cfgInt('accent', 0xFF2F7CF6)),
-            surface: const Color(0xFF1A1A1E),
-          ),
-          appBarTheme: const AppBarTheme(
-            backgroundColor: Colors.black,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            centerTitle: true,
-            titleTextStyle: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
+        theme: shellTheme(Brightness.light),
+        darkTheme: shellTheme(Brightness.dark),
+        themeMode: currentThemeMode(),
         home: const ShellPage(),
       ),
     );
@@ -1571,7 +1652,7 @@ class _HomeTabState extends State<HomeTab> {
                           vertical: 12,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF232328),
+                          color: shellSurface(),
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Row(
@@ -1620,7 +1701,7 @@ class _HomeTabState extends State<HomeTab> {
                       width: 44,
                       height: 44,
                       decoration: const BoxDecoration(
-                        color: Color(0xFF232328),
+                        color: shellSurface(),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.public, size: 20),
@@ -1638,7 +1719,7 @@ class _HomeTabState extends State<HomeTab> {
                       width: 44,
                       height: 44,
                       decoration: const BoxDecoration(
-                        color: Color(0xFF232328),
+                        color: shellSurface(),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.search, size: 19),
@@ -2858,7 +2939,7 @@ class _DetailPageState extends State<DetailPage> {
                                   vertical: 12,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF232328),
+                                  color: shellSurface(),
                                   borderRadius: BorderRadius.circular(24),
                                 ),
                                 child: Row(
@@ -5696,7 +5777,7 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
   Widget _card(List<Widget> children) => Container(
     margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
     decoration: BoxDecoration(
-      color: const Color(0xFF1A1A1E),
+      color: shellSurface(),
       borderRadius: BorderRadius.circular(14),
     ),
     child: Column(children: children),
@@ -6687,7 +6768,7 @@ class _TrackingTabState extends State<TrackingTab> {
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1A1A1E),
+                    color: shellSurface(),
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: ListTile(
@@ -6831,7 +6912,7 @@ class _LibraryTabState extends State<LibraryTab> {
         margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: const Color(0xFF1A1A1E),
+          color: shellSurface(),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
