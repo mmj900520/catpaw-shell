@@ -588,7 +588,16 @@ ThemeData shellTheme(Brightness brightness) {
         Colors.white.withValues(alpha: dark ? 0.36 : 0.85),
       ),
     ),
-    dividerColor: dark ? Colors.white12 : Colors.black12,
+    dividerColor: dark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.08),
+    dividerTheme: DividerThemeData(
+      color: dark
+          ? Colors.white.withValues(alpha: 0.08)
+          : Colors.black.withValues(alpha: 0.08),
+      thickness: 0.5,
+      space: 1,
+    ),
   );
 }
 
@@ -7430,7 +7439,7 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
                 },
               ),
             ),
-            const Divider(height: 1),
+            const Divider(height: 1, thickness: 0.5),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 10, 16, 4),
               child: Align(
@@ -7494,7 +7503,7 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
                 );
               },
             ),
-            const Divider(height: 1),
+            const Divider(height: 1, thickness: 0.5),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 10, 16, 4),
               child: Align(

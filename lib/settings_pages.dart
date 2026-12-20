@@ -81,7 +81,14 @@ Widget setCard(List<Widget> children) => Container(
   child: Column(children: children),
 );
 
-Widget setDivider() => const Divider(height: 1, indent: 56);
+Widget setDivider() => Divider(
+  height: 1,
+  thickness: 0.5,
+  indent: 56,
+  color: shellIsDark()
+      ? Colors.white.withValues(alpha: 0.08)
+      : Colors.black.withValues(alpha: 0.08),
+);
 
 Widget setRow(
   IconData icon,
