@@ -2907,11 +2907,50 @@ class _DetailPageState extends State<DetailPage> {
     final actors = '${_vod['vod_actor'] ?? ''}';
     final fav = appState.isFavorite(widget.site.key, widget.vod.id);
     return Scaffold(
-      body: CustomScrollView(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          // TMDB 背景铺满整页（固定不随滚动），内容浮在渐变层上
+          Positioned.fill(
+            child: _backdrop.isNotEmpty
+                ? Image.network(
+                    _backdrop,
+                    fit: BoxFit.cover,
+                    cacheWidth: 1080,
+                    errorBuilder: (_, _, _) =>
+                        Container(color: Colors.grey.shade900),
+                  )
+                : Container(color: Colors.grey.shade900),
+          ),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x73000000),
+                    Color(0x26000000),
+                    Color(0xB8000000),
+                    Color(0xF2000000),
+                  ],
+                  stops: [0, 0.32, 0.62, 1],
+                ),
+              ),
+            ),
+          ),
+          CustomScrollView(
         slivers: [
           SliverAppBar(
-            expandedHeight: 470,
+            expandedHeight: (MediaQuery.sizeOf(context).height * 0.6)
+                .clamp(460.0, 580.0),
             pinned: true,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            foregroundColor: Colors.white,
+            iconTheme: const IconThemeData(color: Colors.white),
+            actionsIconTheme: const IconThemeData(color: Colors.white),
             leading: Padding(
               padding: const EdgeInsets.only(left: 10),
               child: CircleAvatar(
@@ -2919,7 +2958,7 @@ class _DetailPageState extends State<DetailPage> {
                 backgroundColor: Colors.black.withValues(alpha: 0.45),
                 child: IconButton(
                   padding: EdgeInsets.zero,
-                  icon: const Icon(Icons.arrow_back, size: 20),
+                  icon: const Icon(Icons.arrow_back, size: 20, color: Colors.white),
                   onPressed: () => Navigator.pop(context),
                 ),
               ),
@@ -2982,24 +3021,6 @@ class _DetailPageState extends State<DetailPage> {
               background: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (_backdrop.isNotEmpty)
-                    Image.network(
-                      _backdrop,
-                      fit: BoxFit.cover,
-                      cacheWidth: 720,
-                      errorBuilder: (_, _, _) =>
-                          Container(color: Colors.grey.shade900),
-                    ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.black26, Colors.black],
-                        stops: [0.45, 1],
-                      ),
-                    ),
-                  ),
                   Positioned(
                     left: 16,
                     right: 16,
@@ -3012,6 +3033,10 @@ class _DetailPageState extends State<DetailPage> {
                           style: const TextStyle(
                             fontSize: 28,
                             fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                            shadows: [
+                              Shadow(color: Colors.black87, blurRadius: 12),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -3142,7 +3167,10 @@ class _DetailPageState extends State<DetailPage> {
                                 for (final f in _lines.keys)
                                   PopupMenuItem(
                                     value: f,
-                                    child: Text('$f (${_lines[f]!.length})'),
+                                    child: Text(
+                                    '$f (${_lines[f]!.length})',
+                                    style: const TextStyle(color: Colors.white),
+                                  ),
                                   ),
                               ],
                               child: Container(
@@ -3151,17 +3179,25 @@ class _DetailPageState extends State<DetailPage> {
                                   vertical: 12,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: shellSurface(),
+                                  color: Colors.black.withValues(alpha: 0.45),
                                   borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(color: Colors.white24),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text(
                                       '$_flag (${_eps.length})',
-                                      style: const TextStyle(fontSize: 13),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        color: Colors.white,
+                                      ),
                                     ),
-                                    const Icon(Icons.expand_more, size: 16),
+                                    const Icon(
+                                      Icons.expand_more,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
                                   ],
                                 ),
                               ),
@@ -3179,11 +3215,15 @@ class _DetailPageState extends State<DetailPage> {
                           style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.bold,
+                            color: Colors.white,
                           ),
                         ),
                         const Spacer(),
                         TextButton(
                           onPressed: _showEpisodeDrawer,
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.white70,
+                          ),
                           child: const Text('全部 ›'),
                         ),
                       ],
@@ -3204,14 +3244,14 @@ class _DetailPageState extends State<DetailPage> {
                               width: 168,
                               margin: const EdgeInsets.only(right: 10),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF1C1C24),
+                                color: Colors.black.withValues(alpha: 0.45),
                                 borderRadius: BorderRadius.circular(10),
-                                border: isCurrent
-                                    ? Border.all(
-                                        color: const Color(0xFF2F7CF6),
-                                        width: 1.5,
-                                      )
-                                    : null,
+                                border: Border.all(
+                                  color: isCurrent
+                                      ? const Color(0xFF2F7CF6)
+                                      : Colors.white24,
+                                  width: isCurrent ? 1.5 : 0.5,
+                                ),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -3289,6 +3329,7 @@ class _DetailPageState extends State<DetailPage> {
                                           '第 ${i + 1} 集',
                                           style: const TextStyle(
                                             fontWeight: FontWeight.bold,
+                                            color: Colors.white,
                                           ),
                                         ),
                                         Text(
@@ -3297,7 +3338,7 @@ class _DetailPageState extends State<DetailPage> {
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
                                             fontSize: 11,
-                                            color: Colors.grey,
+                                            color: Colors.white60,
                                           ),
                                         ),
                                       ],
@@ -3318,12 +3359,16 @@ class _DetailPageState extends State<DetailPage> {
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.bold,
+                        color: Colors.white,
                       ),
                     ),
                     const SizedBox(height: 6),
                     Text(
                       overview,
-                      style: const TextStyle(color: Colors.grey, height: 1.5),
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        height: 1.5,
+                      ),
                     ),
                   ],
                   if (_cast.isNotEmpty) ...[
@@ -3333,6 +3378,7 @@ class _DetailPageState extends State<DetailPage> {
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.bold,
+                        color: Colors.white,
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -3373,7 +3419,7 @@ class _DetailPageState extends State<DetailPage> {
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     fontSize: 10,
-                                    color: Colors.grey,
+                                    color: Colors.white60,
                                   ),
                                 ),
                               ],
@@ -3389,15 +3435,18 @@ class _DetailPageState extends State<DetailPage> {
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.bold,
+                        color: Colors.white,
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Text(actors, style: const TextStyle(color: Colors.grey)),
+                    Text(actors, style: const TextStyle(color: Colors.white70)),
                   ],
                   const SizedBox(height: 40),
                 ],
               ),
             ),
+          ),
+        ],
           ),
         ],
       ),
@@ -3412,17 +3461,25 @@ class _DetailPageState extends State<DetailPage> {
     ),
     child: Text(
       t,
-      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+      style: const TextStyle(
+        fontSize: 10,
+        fontWeight: FontWeight.w600,
+        color: Colors.white,
+      ),
     ),
   );
 
   Widget _tag(String t) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.14),
+      color: Colors.black.withValues(alpha: 0.35),
       borderRadius: BorderRadius.circular(6),
+      border: Border.all(color: Colors.white24),
     ),
-    child: Text(t, style: const TextStyle(fontSize: 12)),
+    child: Text(
+      t,
+      style: const TextStyle(fontSize: 12, color: Colors.white),
+    ),
   );
 }
 
@@ -6520,18 +6577,50 @@ class TmdbDetailPage extends StatelessWidget {
     final title = '${item['title'] ?? item['name'] ?? ''}';
     final b = item['backdrop_path'];
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: ListView(
+      backgroundColor: Colors.black,
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        title: Text(title, style: const TextStyle(color: Colors.white)),
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: Colors.white,
+        iconTheme: const IconThemeData(color: Colors.white),
+      ),
+      body: Stack(
         children: [
-          if (b != null)
-            Image.network(
-              TmdbApi.image('$b', 'w780'),
-              height: 220,
-              fit: BoxFit.cover,
-              cacheWidth: 720,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          Positioned.fill(
+            child: b != null
+                ? Image.network(
+                    TmdbApi.image('$b', 'w1280'),
+                    fit: BoxFit.cover,
+                    cacheWidth: 1080,
+                    errorBuilder: (_, _, _) =>
+                        Container(color: Colors.grey.shade900),
+                  )
+                : Container(color: Colors.grey.shade900),
+          ),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x73000000),
+                    Color(0x26000000),
+                    Color(0xB8000000),
+                    Color(0xF2000000),
+                  ],
+                  stops: [0, 0.32, 0.62, 1],
+                ),
+              ),
             ),
-          Padding(
+          ),
+          ListView(
+            children: [
+              SizedBox(height: MediaQuery.sizeOf(context).height * 0.42),
+              Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -6541,6 +6630,8 @@ class TmdbDetailPage extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -6551,16 +6642,20 @@ class TmdbDetailPage extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(
                   '${item['overview'] ?? ''}',
-                  style: const TextStyle(color: Colors.grey, height: 1.5),
+                  style: const TextStyle(color: Colors.white70, height: 1.5),
                 ),
                 const SizedBox(height: 20),
                 const Text(
                   '在站源中搜索播放',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 if (appState.sites.isEmpty)
-                  const Text('站源未就绪', style: TextStyle(color: Colors.grey))
+                  const Text('站源未就绪', style: TextStyle(color: Colors.white60))
                 else
                   Wrap(
                     spacing: 8,
@@ -6585,12 +6680,20 @@ class TmdbDetailPage extends StatelessWidget {
                                   SiteSearchPage(site: s, keyword: title),
                             ),
                           ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white38),
+                            backgroundColor:
+                                Colors.black.withValues(alpha: 0.35),
+                          ),
                           child: Text(s.name),
                         ),
                     ],
                   ),
               ],
             ),
+              ),
+            ],
           ),
         ],
       ),
