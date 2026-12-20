@@ -2106,7 +2106,7 @@ class _DetailPageState extends State<DetailPage> {
       });
       _loadTmdb();
     } catch (e) {
-      AppLog.error('播放', '解析播放地址失败「$_name ${ep.name}」: $e');
+      AppLog.error('请求', '详情加载失败「$_name」: $e');
       if (mounted) setState(() => _status = '失败：$e');
     }
   }
@@ -2327,6 +2327,7 @@ class _DetailPageState extends State<DetailPage> {
       }
       if (mounted) setState(() => _status = '');
     } catch (e) {
+      AppLog.error('播放', '解析播放地址失败「$_name ${ep.name}」: $e');
       if (mounted) setState(() => _status = '失败：$e');
     }
   }
