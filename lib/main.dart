@@ -1750,9 +1750,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
             child: IndexedStack(index: _tab, children: pages),
           ),
           Positioned(
-            left: 18,
-            right: 18,
-            bottom: 6,
+            left: 8,
+            right: 8,
+            bottom: 8,
             child: SafeArea(
               top: false,
               child: AnimatedSlide(
@@ -1765,10 +1765,10 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                   child: IgnorePointer(
                     ignoring: !_navVisible,
                     child: Glass(
-                      radius: 25,
+                      radius: 29,
                       clear: true,
                       child: SizedBox(
-                        height: 50,
+                        height: 58,
                         child: Row(
                           children: [
                             for (var i = 0; i < icons.length; i++)
@@ -1778,11 +1778,11 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                     _tab = i;
                                     _navVisible = true;
                                   }),
-                                  borderRadius: BorderRadius.circular(25),
+                                  borderRadius: BorderRadius.circular(29),
                                   child: Container(
                                     margin: const EdgeInsets.symmetric(
-                                      horizontal: 5,
-                                      vertical: 5,
+                                      horizontal: 4,
+                                      vertical: 6,
                                     ),
                                     decoration: _tab == i
                                         ? BoxDecoration(
@@ -1790,7 +1790,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                               alpha: 0.35,
                                             ),
                                             borderRadius: BorderRadius.circular(
-                                              25,
+                                              29,
                                             ),
                                             border: Border.all(
                                               color: Colors.white.withValues(
@@ -1806,7 +1806,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                           ),
                                     child: Icon(
                                       icons[i],
-                                      size: 24,
+                                      size: 26,
                                       color: _tab == i
                                           ? const Color(0xFF2F7CF6)
                                           : Colors.black87,
