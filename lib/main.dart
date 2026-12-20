@@ -723,11 +723,12 @@ class Vod {
   final String year;
   Vod(this.id, this.name, this.pic, this.remarks, [this.year = '']);
   factory Vod.fromJson(Map<String, dynamic> j) => Vod(
-    '${j['vod_id'] ?? ''}',
-    '${j['vod_name'] ?? ''}',
-    '${j['vod_pic'] ?? ''}',
-    '${j['vod_remarks'] ?? ''}',
-    '${j['vod_year'] ?? ''}',
+    '${j['vod_id'] ?? j['id'] ?? ''}',
+    '${j['vod_name'] ?? j['name'] ?? j['title'] ?? ''}',
+    // 不同蜘蛛海报字段不一，逐个兜底，免得只有文字没海报
+    '${j['vod_pic'] ?? j['pic'] ?? j['img'] ?? j['cover'] ?? j['vod_img'] ?? j['thumb'] ?? j['poster'] ?? ''}',
+    '${j['vod_remarks'] ?? j['remarks'] ?? ''}',
+    '${j['vod_year'] ?? j['year'] ?? ''}',
   );
 }
 
@@ -1440,6 +1441,9 @@ class HomeTab extends StatefulWidget {
 class _HomeTabState extends State<HomeTab> {
   Site? _site;
   List<Map<String, String>> _classes = [];
+  // 蜘蛛筛选：classId -> [{key,init,value:[{n,v}]}]，完整显示每组一行
+  Map<String, List<Map<String, dynamic>>> _filters = {};
+  Map<String, String> _extend = {};
   List<Vod> _list = [];
   String _status = '';
   String? _classId;
@@ -1503,6 +1507,8 @@ class _HomeTabState extends State<HomeTab> {
     setState(() {
       _site = s;
       _classes = [];
+      _filters = {};
+      _extend = {};
       _list = [];
       _classId = null;
       _status = '加载 ${s.name}…';
@@ -1525,9 +1531,27 @@ class _HomeTabState extends State<HomeTab> {
         }
       }
       final list = _parseVods(home);
+      final filters = <String, List<Map<String, dynamic>>>{};
+      if (home is Map && home['filters'] is Map) {
+        (home['filters'] as Map).forEach((k, v) {
+          if (v is List) {
+            filters['$k'] = v
+                .whereType<Map>()
+                .map((e) => e.cast<String, dynamic>())
+                .where((e) => (e['value'] as List?)?.isNotEmpty ?? false)
+                .toList();
+          }
+        });
+      }
       if (!mounted || seq != _reqSeq) return;
       setState(() {
         _classes = classes;
+        _filters = filters;
+        // 默认选中第一分类，筛选行完整显示（不然整行消失）
+        if (classes.isNotEmpty) {
+          _classId = classes.first['id'];
+          _extend = _initExtend(_classId!);
+        }
         _list = list;
         _status = '';
         _loading = false;
@@ -1545,10 +1569,20 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
-  Future<void> _category(String id, {bool more = false}) async {
+  Map<String, String> _initExtend(String id) => {
+    for (final g in _filters[id] ?? const <Map<String, dynamic>>[])
+      '${g['key']}': '${g['init'] ?? ''}',
+  };
+
+  Future<void> _category(
+    String id, {
+    bool more = false,
+    bool keepExtend = false,
+  }) async {
     final s = _site;
     if (s == null || _loading && more) return;
     final seq = more ? _reqSeq : ++_reqSeq;
+    if (!more && !keepExtend) _extend = _initExtend(id);
     setState(() {
       _loading = true;
       if (!more) _status = '加载分类…';
@@ -1556,11 +1590,13 @@ class _HomeTabState extends State<HomeTab> {
     try {
       _page = more ? _page + 1 : 1;
       _classId = id;
+      // 必须带 filter+extend 初始值：豆瓣等蜘蛛直接读 extend 字段，
+      // 传空对象会 500 (reading 'u')，UZ 也是这样传的。
       final data = await Http.postJson('${s.apiBase}/category', {
         'id': id,
         'page': _page,
-        'filter': false,
-        'extend': {},
+        'filter': true,
+        'extend': _extend,
       });
       final list = _parseVods(data);
       if (!mounted || seq != _reqSeq) return;
@@ -1572,7 +1608,9 @@ class _HomeTabState extends State<HomeTab> {
     } catch (e) {
       if (mounted && seq == _reqSeq) {
         setState(() {
-          _status = '失败：$e';
+          _status = '$e'.contains('HTTP 500') || '$e'.contains('HTTP 502')
+              ? '该站分类加载失败（源站错误），换个分类或稍后重试'
+              : '失败：$e';
           _loading = false;
         });
       }
@@ -1626,27 +1664,64 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Widget _pill(String label, bool selected, VoidCallback onTap) {
+    final dark = shellIsDark();
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(7),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          height: 32,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF1D4ED8) : Colors.transparent,
+            color: selected
+                ? const Color(0xFF1D4ED8)
+                : (dark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
             borderRadius: BorderRadius.circular(7),
           ),
           child: Text(
             label,
             style: TextStyle(
               fontSize: 13,
-              color: selected ? Colors.white : Colors.white60,
+              color: selected
+                  ? Colors.white
+                  : (dark ? Colors.white70 : Colors.black87),
             ),
           ),
         ),
       ),
     );
+  }
+
+  // 蜘蛛筛选行：每组一行横滑，完整显示，点选带 extend 重载分类
+  List<Widget> _filterRows() {
+    final groups = _filters[_classId] ?? const <Map<String, dynamic>>[];
+    return [
+      for (final g in groups)
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            children: [
+              for (final v in (g['value'] as List? ?? const []))
+                if (v is Map)
+                  _pill(
+                    '${v['n'] ?? ''}',
+                    (_extend['${g['key']}'] ?? '${g['init'] ?? ''}') ==
+                        '${v['v'] ?? ''}',
+                    () {
+                      setState(() => _extend['${g['key']}'] = '${v['v'] ?? ''}');
+                      if (_classId != null) {
+                        _category(_classId!, keepExtend: true);
+                      }
+                    },
+                  ),
+            ],
+          ),
+        ),
+    ];
   }
 
   @override
@@ -1732,7 +1807,7 @@ class _HomeTabState extends State<HomeTab> {
                             const Icon(
                               Icons.expand_more,
                               size: 17,
-                              color: Colors.white54,
+                              color: Colors.grey,
                             ),
                           ],
                         ),
@@ -1822,8 +1897,10 @@ class _HomeTabState extends State<HomeTab> {
                                   ? FontWeight.w600
                                   : FontWeight.normal,
                               color: _classId == c['id']
-                                  ? const Color(0xFF5EA2FF)
-                                  : Colors.white70,
+                                  ? const Color(0xFF2F7CF6)
+                                  : (shellIsDark()
+                                        ? Colors.white70
+                                        : Colors.black87),
                             ),
                           ),
                         ),
@@ -1831,24 +1908,32 @@ class _HomeTabState extends State<HomeTab> {
                   ],
                 ),
               ),
-            // 筛选行：年份 / 排序，紧凑小药丸
+            // 筛选行：蜘蛛 filters 每组一行完整显示；没有的站用本地年份
+            if (_classes.isNotEmpty) ..._filterRows(),
             if (_list.isNotEmpty) ...[
-              SizedBox(
-                height: 40,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  children: [
-                    for (final y in _years)
-                      _pill(y, _year == y, () => setState(() => _year = y)),
-                  ],
+              if ((_filters[_classId] ?? const []).isEmpty)
+                SizedBox(
+                  height: 38,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 3,
+                    ),
+                    children: [
+                      for (final y in _years)
+                        _pill(y, _year == y, () => setState(() => _year = y)),
+                    ],
+                  ),
                 ),
-              ),
               SizedBox(
-                height: 40,
+                height: 38,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 3,
+                  ),
                   children: [
                     for (final t in ['时间', '人气', '名称'])
                       _pill(t, _sort == t, () => setState(() => _sort = t)),
@@ -1974,6 +2059,70 @@ class _SimpleSearchDelegate extends SearchDelegate<String?> {
   Widget buildSuggestions(BuildContext context) => const SizedBox.shrink();
 }
 
+/// 海报图：规范化地址（// 开头、@Referer= 拼接格式）+ 带 UA/Referer
+/// 请求，木偶等站海报防盗链时不带头会 403 只剩文字。
+class PosterImage extends StatelessWidget {
+  final String pic;
+  final double cacheWidth;
+  const PosterImage({super.key, required this.pic, this.cacheWidth = 360});
+
+  (String, Map<String, String>) get _parsed {
+    var url = pic.trim();
+    final headers = <String, String>{
+      'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+    };
+    // TVBox 格式：url@Referer=xxx@User-Agent=yyy
+    final at = url.indexOf('@');
+    if (at > 0 && url.substring(at).contains('=')) {
+      for (final part in url.substring(at + 1).split('@')) {
+        final eq = part.indexOf('=');
+        if (eq > 0) headers[part.substring(0, eq)] = part.substring(eq + 1);
+      }
+      url = url.substring(0, at);
+    }
+    if (url.startsWith('//')) url = 'https:$url';
+    final uri = Uri.tryParse(url);
+    if (uri != null && uri.host.isNotEmpty && !headers.containsKey('Referer')) {
+      headers['Referer'] = '${uri.scheme}://${uri.host}/';
+    }
+    return (url, headers);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (url, headers) = _parsed;
+    Widget placeholder(IconData icon) => Container(
+      color: shellIsDark() ? Colors.grey.shade800 : Colors.grey.shade300,
+      child: Center(child: Icon(icon, size: 36, color: Colors.grey)),
+    );
+    if (url.isEmpty || !url.startsWith('http')) {
+      return placeholder(Icons.movie);
+    }
+    return Image.network(
+      url,
+      fit: BoxFit.cover,
+      cacheWidth: cacheWidth.round(),
+      headers: headers,
+      loadingBuilder: (_, child, progress) =>
+          progress == null ? child : placeholder(Icons.image_outlined),
+      errorBuilder: (_, _, _) {
+        // http 海报被 ATS/防盗链拦时换 https 再试一次
+        if (url.startsWith('http://')) {
+          return Image.network(
+            'https://${url.substring(7)}',
+            fit: BoxFit.cover,
+            cacheWidth: cacheWidth.round(),
+            headers: headers,
+            errorBuilder: (_, _, _) => placeholder(Icons.broken_image),
+          );
+        }
+        return placeholder(Icons.broken_image);
+      },
+    );
+  }
+}
+
 class PosterCard extends StatelessWidget {
   final Vod vod;
   final VoidCallback onTap;
@@ -2001,24 +2150,7 @@ class PosterCard extends StatelessWidget {
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: vod.pic.isEmpty
-                      ? Container(
-                          color: Colors.grey.shade800,
-                          child: const Center(
-                            child: Icon(Icons.movie, size: 40),
-                          ),
-                        )
-                      : Image.network(
-                          vod.pic,
-                          fit: BoxFit.cover,
-                          cacheWidth: 360,
-                          errorBuilder: (_, _, _) => Container(
-                            color: Colors.grey.shade800,
-                            child: const Center(
-                              child: Icon(Icons.broken_image),
-                            ),
-                          ),
-                        ),
+                  child: PosterImage(pic: vod.pic),
                 ),
                 Positioned(
                   left: 0,
@@ -2046,7 +2178,7 @@ class PosterCard extends StatelessWidget {
                             cleanLabel(vod.remarks) == '配置' ? '' : vod.remarks,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 10.5),
+                            style: const TextStyle(fontSize: 10.5, color: Colors.white),
                           ),
                         ),
                         if (_quality.isNotEmpty)
@@ -2110,7 +2242,7 @@ class _DetailPageState extends State<DetailPage> {
   List<Map<String, dynamic>> _cast = [];
 
   String get _name => '${_vod['vod_name'] ?? widget.vod.name}';
-  String get _pic => '${_vod['vod_pic'] ?? widget.vod.pic}';
+  String get _pic => '${_vod['vod_pic'] ?? _vod['pic'] ?? _vod['img'] ?? _vod['cover'] ?? widget.vod.pic}';
   List<Episode> get _eps => _lines[_flag] ?? [];
 
   @override
