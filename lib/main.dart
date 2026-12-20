@@ -295,6 +295,7 @@ BoxDecoration glassDeco({
   bool? dark,
   Color? tint,
   Color? borderColor,
+  bool clear = false,
 }) {
   final d = dark ?? shellIsDark();
   final accent = Color(cfgInt('accent', currentPreset().accent));
@@ -304,7 +305,14 @@ BoxDecoration glassDeco({
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       stops: const [0, 0.28, 0.58, 1],
-      colors: tint != null
+      colors: clear
+          ? [
+              Colors.white.withValues(alpha: 0.22),
+              Colors.white.withValues(alpha: 0.05),
+              Colors.white.withValues(alpha: 0.02),
+              Colors.white.withValues(alpha: 0.14),
+            ]
+          : tint != null
           ? [
               Colors.white.withValues(alpha: 0.72),
               tint.withValues(alpha: 0.82),
@@ -360,12 +368,14 @@ class Glass extends StatelessWidget {
   final double radius;
   final bool? dark;
   final Color? tint;
+  final bool clear;
   const Glass({
     super.key,
     required this.child,
     this.radius = 20,
     this.dark,
     this.tint,
+    this.clear = false,
   });
   @override
   Widget build(BuildContext context) {
@@ -403,7 +413,7 @@ class Glass extends StatelessWidget {
       child: BackdropFilter(
         filter: filter,
         child: Container(
-          decoration: glassDeco(radius: radius, dark: dark, tint: tint),
+          decoration: glassDeco(radius: radius, dark: dark, tint: tint, clear: clear),
           child: Stack(
             children: [
               // 左上镜面高光 + 顶部亮线
@@ -1843,20 +1853,24 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
       'settings' => const SettingsTab(),
       _ => const HomeTab(),
     };
-    IconData iconOf(String id) => switch (id) {
-      'tmdb' => Icons.movie_creation_outlined,
-      'calendar' => Icons.calendar_month_outlined,
-      'library' => Icons.smart_display_outlined,
-      'live' => Icons.live_tv_outlined,
-      'settings' => Icons.settings_outlined,
-      _ => Icons.home,
+    // 底栏图标按用户截图：房子/场记板/日历/叠层播放/电视/齿轮，
+    // 选中实心、未选中描边
+    IconData iconOf(String id, bool selected) => switch (id) {
+      'tmdb' =>
+        selected ? Icons.movie_creation : Icons.movie_creation_outlined,
+      'calendar' =>
+        selected ? Icons.calendar_month : Icons.calendar_month_outlined,
+      'library' => selected ? Icons.video_library : Icons.video_library_outlined,
+      'live' => selected ? Icons.live_tv : Icons.live_tv_outlined,
+      'settings' => selected ? Icons.settings : Icons.settings_outlined,
+      _ => selected ? Icons.home : Icons.home_outlined,
     };
     if (_tab < ids.length) _visitedTabs.add(ids[_tab]);
     final pages = [
       for (final id in ids)
         _visitedTabs.contains(id) ? pageOf(id) : const SizedBox.expand(),
     ];
-    final icons = [for (final id in ids) iconOf(id)];
+    final icons = [for (var i = 0; i < ids.length; i++) iconOf(ids[i], _tab == i)];
     if (_tab >= pages.length) _tab = pages.length - 1;
     final lockHash = '${appState.cfg['lockHash'] ?? ''}';
     return Scaffold(
@@ -1884,7 +1898,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                     ignoring: !_navVisible,
                     child: Glass(
                       radius: 25,
-                      dark: true,
+                      clear: true,
                       child: SizedBox(
                         height: 50,
                         child: Row(
@@ -1903,10 +1917,32 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                       vertical: 5,
                                     ),
                                     decoration: _tab == i
-                                        ? glassDeco(
-                                            radius: 20,
-                                            dark: true,
-                                            tint: const Color(0xFF2F7CF6),
+                                        ? BoxDecoration(
+                                            // 选中椭圆玻璃
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topLeft,
+                                              end: Alignment.bottomRight,
+                                              colors: [
+                                                Colors.white.withValues(
+                                                  alpha: 0.55,
+                                                ),
+                                                Colors.white.withValues(
+                                                  alpha: 0.18,
+                                                ),
+                                                Colors.white.withValues(
+                                                  alpha: 0.38,
+                                                ),
+                                              ],
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              25,
+                                            ),
+                                            border: Border.all(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.85,
+                                              ),
+                                              width: 1.2,
+                                            ),
                                           )
                                         : const BoxDecoration(
                                             borderRadius: BorderRadius.all(
@@ -1915,10 +1951,16 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                           ),
                                     child: Icon(
                                       icons[i],
-                                      size: 22,
+                                      size: 24,
                                       color: _tab == i
-                                          ? Colors.white
-                                          : Colors.white70,
+                                          ? const Color(0xFF2F7CF6)
+                                          : Colors.black87,
+                                      shadows: const [
+                                        Shadow(
+                                          color: Colors.white54,
+                                          blurRadius: 6,
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
