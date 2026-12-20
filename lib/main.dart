@@ -288,7 +288,7 @@ Color shellSurface() {
   return Color(shellIsDark() ? p.darkSurface : p.lightSurface);
 }
 
-/// 苹果液态玻璃（加强版）：多段折射渐变 + 镜面高光带 + 亮边缘 + 彩色柔影。
+/// 真实清透玻璃：单一极薄 tint + 细高光边，无多层渐变/彩色叠影。
 /// dark=null 跟随主题；详情/播放器恒深色传 true。tint 给选中/主按钮染色。
 BoxDecoration glassDeco({
   double radius = 20,
@@ -298,71 +298,29 @@ BoxDecoration glassDeco({
   bool clear = false,
 }) {
   final d = dark ?? shellIsDark();
-  final accent = Color(cfgInt('accent', currentPreset().accent));
-  final glow = tint ?? accent;
   return BoxDecoration(
-    gradient: LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      stops: const [0, 0.28, 0.58, 1],
-      colors: clear
-          ? [
-              Colors.white.withValues(alpha: 0.22),
-              Colors.white.withValues(alpha: 0.05),
-              Colors.white.withValues(alpha: 0.02),
-              Colors.white.withValues(alpha: 0.14),
-            ]
-          : tint != null
-          ? [
-              Colors.white.withValues(alpha: 0.72),
-              tint.withValues(alpha: 0.82),
-              tint.withValues(alpha: 0.52),
-              tint.withValues(alpha: 0.72),
-            ]
-          : d
-          ? [
-              Colors.white.withValues(alpha: 0.34),
-              Colors.white.withValues(alpha: 0.13),
-              accent.withValues(alpha: 0.10),
-              Colors.white.withValues(alpha: 0.20),
-            ]
-          : [
-              Colors.white.withValues(alpha: 0.88),
-              Colors.white.withValues(alpha: 0.48),
-              accent.withValues(alpha: 0.14),
-              Colors.white.withValues(alpha: 0.68),
-            ],
-    ),
+    color: clear
+        ? Colors.white.withValues(alpha: 0.08)
+        : tint != null
+        ? tint.withValues(alpha: 0.85)
+        : Colors.white.withValues(alpha: d ? 0.10 : 0.45),
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
-      color: borderColor ?? Colors.white.withValues(alpha: d ? 0.58 : 0.92),
-      width: 1.15,
+      color: borderColor ?? Colors.white.withValues(alpha: d ? 0.35 : 0.65),
+      width: 0.8,
     ),
     boxShadow: [
       BoxShadow(
-        color: Colors.black.withValues(alpha: d ? 0.34 : 0.14),
-        blurRadius: 20,
-        offset: const Offset(0, 7),
-      ),
-      BoxShadow(
-        color: glow.withValues(alpha: d ? 0.20 : 0.16),
-        blurRadius: 18,
-        spreadRadius: -4,
-        offset: const Offset(0, 3),
-      ),
-      // 顶部内高光的近似：上方亮色柔影，营造玻璃受光面
-      BoxShadow(
-        color: Colors.white.withValues(alpha: d ? 0.16 : 0.55),
-        blurRadius: 6,
-        spreadRadius: -3,
-        offset: const Offset(0, -2),
+        color: Colors.black.withValues(alpha: d ? 0.18 : 0.08),
+        blurRadius: 12,
+        offset: const Offset(0, 4),
       ),
     ],
   );
 }
 
-/// 真毛玻璃：强模糊 + 饱和度提升（透出背景颜色）+ 镜面高光层。
-/// 用于底栏/顶栏/详情浮层等数量少的浮层；列表卡片只用 glassDeco 防卡顿。
+/// 真毛玻璃：单一 BackdropFilter 模糊 + 轻微饱和，极薄白 tint。
+/// 用于底栏/详情返回四图标/顶栏等浮层；列表卡片只用 glassDeco 防卡顿。
 class Glass extends StatelessWidget {
   final Widget child;
   final double radius;
@@ -379,33 +337,15 @@ class Glass extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
-    final d = dark ?? shellIsDark();
-    // 饱和度矩阵 1.45：模糊后的背景颜色更鲜活，液态玻璃的标志特征
-    const sat = 1.45;
+    const sat = 1.15;
     const lumR = 0.2126, lumG = 0.7152, lumB = 0.0722;
     final filter = ui.ImageFilter.compose(
-      outer: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+      outer: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
       inner: const ui.ColorFilter.matrix(<double>[
-        lumR + (1 - lumR) * sat,
-        lumG - lumG * sat,
-        lumB - lumB * sat,
-        0,
-        0,
-        lumR - lumR * sat,
-        lumG + (1 - lumG) * sat,
-        lumB - lumB * sat,
-        0,
-        0,
-        lumR - lumR * sat,
-        lumG - lumG * sat,
-        lumB + (1 - lumB) * sat,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
+        lumR + (1 - lumR) * sat, lumG - lumG * sat, lumB - lumB * sat, 0, 0,
+        lumR - lumR * sat, lumG + (1 - lumG) * sat, lumB - lumB * sat, 0, 0,
+        lumR - lumR * sat, lumG - lumG * sat, lumB + (1 - lumB) * sat, 0, 0,
+        0, 0, 0, 1, 0,
       ]),
     );
     return ClipRRect(
@@ -413,117 +353,26 @@ class Glass extends StatelessWidget {
       child: BackdropFilter(
         filter: filter,
         child: Container(
-          decoration: glassDeco(radius: radius, dark: dark, tint: tint, clear: clear),
-          child: Stack(
-            children: [
-              // 左上镜面高光 + 顶部亮线
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(radius),
-                      gradient: RadialGradient(
-                        center: const Alignment(-0.75, -1.15),
-                        radius: 1.35,
-                        colors: [
-                          Colors.white.withValues(alpha: d ? 0.30 : 0.55),
-                          Colors.white.withValues(alpha: 0.0),
-                        ],
-                        stops: const [0, 0.72],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                left: radius * 0.7,
-                right: radius * 0.7,
-                top: 1,
-                height: 1.4,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(2),
-                      gradient: LinearGradient(
-                        colors: [
-                          Colors.white.withValues(alpha: 0),
-                          Colors.white.withValues(alpha: d ? 0.85 : 1.0),
-                          Colors.white.withValues(alpha: 0),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              child,
-            ],
+          decoration: glassDeco(
+            radius: radius,
+            dark: dark,
+            tint: tint,
+            clear: clear,
           ),
+          child: child,
         ),
       ),
     );
   }
 }
 
-/// 环境光晕背景：主题底色 + 三团彩色光晕（静态绘制、RepaintBoundary 隔离）。
-/// 玻璃浮层模糊它才有折射感；纯色底上玻璃是看不见的。
+/// 纯色背景（已去掉彩色光晕叠影，玻璃只模糊真实内容）。
 class AmbientGlassBackground extends StatelessWidget {
   final Widget child;
   const AmbientGlassBackground({super.key, required this.child});
   @override
   Widget build(BuildContext context) {
-    final d = shellIsDark();
-    final accent = Color(cfgInt('accent', currentPreset().accent));
-    Widget blob(Color c, double a) => DecoratedBox(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: RadialGradient(
-          colors: [
-            c.withValues(alpha: a),
-            c.withValues(alpha: 0),
-          ],
-        ),
-      ),
-    );
-    return Stack(
-      children: [
-        Positioned.fill(child: ColoredBox(color: shellScaffold())),
-        Positioned(
-          left: -130,
-          top: -110,
-          width: 360,
-          height: 360,
-          child: RepaintBoundary(child: blob(accent, d ? 0.34 : 0.26)),
-        ),
-        Positioned(
-          right: -150,
-          top: 120,
-          width: 380,
-          height: 380,
-          child: RepaintBoundary(
-            child: blob(const Color(0xFF8B5CF6), d ? 0.26 : 0.20),
-          ),
-        ),
-        Positioned(
-          left: -90,
-          bottom: -140,
-          width: 380,
-          height: 380,
-          child: RepaintBoundary(
-            child: blob(const Color(0xFF06B6D4), d ? 0.22 : 0.18),
-          ),
-        ),
-        Positioned(
-          right: -70,
-          bottom: 90,
-          width: 280,
-          height: 280,
-          child: RepaintBoundary(
-            child: blob(const Color(0xFFEC4899), d ? 0.16 : 0.13),
-          ),
-        ),
-        child,
-      ],
-    );
+    return ColoredBox(color: shellScaffold(), child: child);
   }
 }
 
@@ -1918,30 +1767,17 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                     ),
                                     decoration: _tab == i
                                         ? BoxDecoration(
-                                            // 选中椭圆玻璃
-                                            gradient: LinearGradient(
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                              colors: [
-                                                Colors.white.withValues(
-                                                  alpha: 0.55,
-                                                ),
-                                                Colors.white.withValues(
-                                                  alpha: 0.18,
-                                                ),
-                                                Colors.white.withValues(
-                                                  alpha: 0.38,
-                                                ),
-                                              ],
+                                            color: Colors.white.withValues(
+                                              alpha: 0.35,
                                             ),
                                             borderRadius: BorderRadius.circular(
                                               25,
                                             ),
                                             border: Border.all(
                                               color: Colors.white.withValues(
-                                                alpha: 0.85,
+                                                alpha: 0.7,
                                               ),
-                                              width: 1.2,
+                                              width: 0.8,
                                             ),
                                           )
                                         : const BoxDecoration(
