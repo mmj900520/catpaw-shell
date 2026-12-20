@@ -38,8 +38,10 @@ const _subUa =
 Future<List<int>> _subGetBytes(String url, {String referer = ''}) async {
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 12)
-    ..badCertificateCallback = (c, h, p) =>
-        cfgBool('ignoreSsl', false)..findProxy = (_) => 'DIRECT';
+    ..findProxy = (_) => 'DIRECT';
+  client.badCertificateCallback = (c, h, p) {
+    return cfgBool('ignoreSsl', false);
+  };
   try {
     final req = await client.getUrl(Uri.parse(url));
     req.headers.set('User-Agent', _subUa);
@@ -458,8 +460,10 @@ class AiTranslator {
     if (key.isEmpty) return null;
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
-      ..badCertificateCallback = (c, h, p) =>
-          cfgBool('ignoreSsl', false)..findProxy = (_) => 'DIRECT';
+      ..findProxy = (_) => 'DIRECT';
+    client.badCertificateCallback = (c, h, p) {
+      return cfgBool('ignoreSsl', false);
+    };
     try {
       final req = await client.postUrl(Uri.parse('$_base/chat/completions'));
       req.headers.set('Content-Type', 'application/json');
