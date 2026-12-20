@@ -77,10 +77,7 @@ Widget setGroupLabel(String t) => Padding(
 
 Widget setCard(List<Widget> children) => Container(
   margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-  decoration: BoxDecoration(
-    color: shellSurface(),
-    borderRadius: BorderRadius.circular(14),
-  ),
+  decoration: glassDeco(radius: 16),
   child: Column(children: children),
 );
 
@@ -873,10 +870,7 @@ class _LiveSettingsPageState extends State<LiveSettingsPage> {
           for (final src in appState.liveSources)
             Container(
               margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: shellSurface(),
-                borderRadius: BorderRadius.circular(14),
-              ),
+              decoration: glassDeco(radius: 16),
               child: ListTile(
                 leading: const Icon(
                   Icons.live_tv_outlined,
@@ -1458,10 +1452,7 @@ class _MediaServersPageState extends State<MediaServersPage> {
           for (final s in appState.mediaServers)
             Container(
               margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: shellSurface(),
-                borderRadius: BorderRadius.circular(14),
-              ),
+              decoration: glassDeco(radius: 16),
               child: ListTile(
                 leading: const Icon(
                   Icons.dns_outlined,
@@ -2269,10 +2260,7 @@ class _TabOrderPageState extends State<TabOrderPage> {
                 return Container(
                   key: ValueKey(id),
                   margin: const EdgeInsets.only(bottom: 8),
-                  decoration: BoxDecoration(
-                    color: shellSurface(),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+                  decoration: glassDeco(radius: 16),
                   child: ListTile(
                     leading: const Icon(Icons.drag_handle, color: Colors.grey),
                     title: Text(kTabNames[id] ?? id),
@@ -3092,10 +3080,7 @@ class _SnifferPageState extends State<SnifferPage> {
             Container(
               constraints: const BoxConstraints(maxHeight: 180),
               margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              decoration: BoxDecoration(
-                color: shellSurface(),
-                borderRadius: BorderRadius.circular(12),
-              ),
+              decoration: glassDeco(radius: 16),
               child: ListView.builder(
                 shrinkWrap: true,
                 itemCount: _found.length,

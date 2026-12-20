@@ -235,6 +235,71 @@ Color shellSurface() {
   return Color(shellIsDark() ? p.darkSurface : p.lightSurface);
 }
 
+/// 苹果液态玻璃：半透明渐变（模拟折射）+ 高光边缘 + 柔影，圆角胶囊。
+/// dark=null 跟随主题；详情/播放器恒深色传 true。tint 给选中/主按钮染色。
+BoxDecoration glassDeco({
+  double radius = 20,
+  bool? dark,
+  Color? tint,
+  Color? borderColor,
+}) {
+  final d = dark ?? shellIsDark();
+  final base = tint ?? (d ? Colors.white : Colors.white);
+  return BoxDecoration(
+    gradient: LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: tint != null
+          ? [
+              tint.withValues(alpha: 0.85),
+              tint.withValues(alpha: 0.55),
+            ]
+          : d
+              ? [
+                  base.withValues(alpha: 0.20),
+                  base.withValues(alpha: 0.07),
+                ]
+              : [
+                  base.withValues(alpha: 0.65),
+                  base.withValues(alpha: 0.35),
+                ],
+    ),
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(
+      color: borderColor ??
+          Colors.white.withValues(alpha: d ? 0.32 : 0.65),
+      width: 0.8,
+    ),
+    boxShadow: [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: d ? 0.28 : 0.10),
+        blurRadius: 14,
+        offset: const Offset(0, 4),
+      ),
+    ],
+  );
+}
+
+/// 真毛玻璃：背景模糊 + 液态玻璃装饰（底栏/详情顶栏等浮层用，
+/// 数量少才用，避免大面积 BackdropFilter 卡顿）。
+class Glass extends StatelessWidget {
+  final Widget child;
+  final double radius;
+  final bool? dark;
+  const Glass({super.key, required this.child, this.radius = 20, this.dark});
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Container(
+            decoration: glassDeco(radius: radius, dark: dark),
+            child: child,
+          ),
+        ),
+      );
+}
+
 ThemeData shellTheme(Brightness brightness) {
   final p = currentPreset();
   final dark = brightness == Brightness.dark;
@@ -1411,13 +1476,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                   filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                   child: Container(
                     height: 50,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2A2A2E).withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(25),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.08),
-                      ),
-                    ),
+                    decoration: glassDeco(radius: 25, dark: true),
                     child: Row(
                       children: [
                         for (var i = 0; i < icons.length; i++)
@@ -1433,17 +1492,22 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                   horizontal: 5,
                                   vertical: 5,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: _tab == i
-                                      ? Colors.white.withValues(alpha: 0.16)
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
+                                decoration: _tab == i
+                                    ? glassDeco(
+                                        radius: 20,
+                                        dark: true,
+                                        tint: const Color(0xFF2F7CF6),
+                                      )
+                                    : const BoxDecoration(
+                                        borderRadius: BorderRadius.all(
+                                          Radius.circular(20),
+                                        ),
+                                      ),
                                 child: Icon(
                                   icons[i],
                                   size: 22,
                                   color: _tab == i
-                                      ? const Color(0xFF5EA2FF)
+                                      ? Colors.white
                                       : Colors.white70,
                                 ),
                               ),
@@ -1738,17 +1802,14 @@ class _HomeTabState extends State<HomeTab> {
       padding: const EdgeInsets.only(right: 6),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(16),
         child: Container(
           height: 32,
           alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: selected
-                ? const Color(0xFF1D4ED8)
-                : (dark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
-            borderRadius: BorderRadius.circular(7),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: selected
+              ? glassDeco(radius: 16, tint: const Color(0xFF1D4ED8))
+              : glassDeco(radius: 16),
           child: Text(
             label,
             style: TextStyle(
@@ -1877,10 +1938,7 @@ class _HomeTabState extends State<HomeTab> {
                           horizontal: 12,
                           vertical: 12,
                         ),
-                        decoration: BoxDecoration(
-                          color: shellSurface(),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
+                        decoration: glassDeco(radius: 20),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -1926,10 +1984,7 @@ class _HomeTabState extends State<HomeTab> {
                     child: Container(
                       width: 44,
                       height: 44,
-                      decoration: BoxDecoration(
-                        color: shellSurface(),
-                        shape: BoxShape.circle,
-                      ),
+                      decoration: glassDeco(radius: 22),
                       child: const Icon(Icons.public, size: 20),
                     ),
                   ),
@@ -1944,10 +1999,7 @@ class _HomeTabState extends State<HomeTab> {
                     child: Container(
                       width: 44,
                       height: 44,
-                      decoration: BoxDecoration(
-                        color: shellSurface(),
-                        shape: BoxShape.circle,
-                      ),
+                      decoration: glassDeco(radius: 22),
                       child: const Icon(Icons.search, size: 19),
                     ),
                   ),
@@ -3034,13 +3086,17 @@ class _DetailPageState extends State<DetailPage> {
             actionsIconTheme: const IconThemeData(color: Colors.white),
             leading: Padding(
               padding: const EdgeInsets.only(left: 10),
-              child: CircleAvatar(
+              child: Glass(
                 radius: 19,
-                backgroundColor: Colors.black.withValues(alpha: 0.45),
-                child: IconButton(
+                dark: true,
+                child: SizedBox(
+                  width: 38,
+                  height: 38,
+                  child: IconButton(
                   padding: EdgeInsets.zero,
                   icon: const Icon(Icons.arrow_back, size: 20, color: Colors.white),
-                  onPressed: () => Navigator.pop(context),
+                    onPressed: () => Navigator.pop(context),
+                  ),
                 ),
               ),
             ),
@@ -3048,10 +3104,7 @@ class _DetailPageState extends State<DetailPage> {
               Container(
                 margin: const EdgeInsets.only(right: 12),
                 padding: const EdgeInsets.symmetric(horizontal: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(22),
-                ),
+                decoration: glassDeco(radius: 22, dark: true),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -3175,10 +3228,15 @@ class _DetailPageState extends State<DetailPage> {
                               children: [
                                 FilledButton(
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF1F6F4A),
+                                    backgroundColor: const Color(0xFF1F6F4A)
+                                        .withValues(alpha: 0.85),
                                     foregroundColor: Colors.white,
+                                    side: const BorderSide(
+                                      color: Colors.white38,
+                                      width: 0.8,
+                                    ),
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(24),
+                                      borderRadius: BorderRadius.circular(28),
                                     ),
                                     padding: const EdgeInsets.symmetric(
                                       vertical: 10,
@@ -3259,11 +3317,7 @@ class _DetailPageState extends State<DetailPage> {
                                   horizontal: 14,
                                   vertical: 12,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.45),
-                                  borderRadius: BorderRadius.circular(24),
-                                  border: Border.all(color: Colors.white24),
-                                ),
+                                decoration: glassDeco(radius: 24, dark: true),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -3324,15 +3378,12 @@ class _DetailPageState extends State<DetailPage> {
                             child: Container(
                               width: 168,
                               margin: const EdgeInsets.only(right: 10),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.45),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: isCurrent
-                                      ? const Color(0xFF2F7CF6)
-                                      : Colors.white24,
-                                  width: isCurrent ? 1.5 : 0.5,
-                                ),
+                              decoration: glassDeco(
+                                radius: 14,
+                                dark: true,
+                                borderColor: isCurrent
+                                    ? const Color(0xFF2F7CF6)
+                                    : null,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -3551,12 +3602,8 @@ class _DetailPageState extends State<DetailPage> {
   );
 
   Widget _tag(String t) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(
-      color: Colors.black.withValues(alpha: 0.35),
-      borderRadius: BorderRadius.circular(6),
-      border: Border.all(color: Colors.white24),
-    ),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: glassDeco(radius: 12, dark: true),
     child: Text(
       t,
       style: const TextStyle(fontSize: 12, color: Colors.white),
@@ -4631,10 +4678,9 @@ class _PlayerPageState extends State<PlayerPage> {
       child: Container(
         constraints: const BoxConstraints(minHeight: 36),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? const Color(0xFF2F7CF6) : Colors.black45,
-          borderRadius: BorderRadius.circular(16),
-        ),
+        decoration: active
+            ? glassDeco(radius: 18, dark: true, tint: const Color(0xFF2F7CF6))
+            : glassDeco(radius: 18, dark: true),
         child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.white)),
       ),
     );
@@ -4642,11 +4688,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Widget _badgeChip(String b) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    decoration: BoxDecoration(
-      color: Colors.black45,
-      border: Border.all(color: Colors.white24),
-      borderRadius: BorderRadius.circular(4),
-    ),
+    decoration: glassDeco(radius: 6, dark: true),
     child: Text(
       b,
       style: const TextStyle(
@@ -6276,10 +6318,7 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
 
   Widget _card(List<Widget> children) => Container(
     margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-    decoration: BoxDecoration(
-      color: shellSurface(),
-      borderRadius: BorderRadius.circular(14),
-    ),
+    decoration: glassDeco(radius: 16),
     child: Column(children: children),
   );
 
@@ -7313,10 +7352,7 @@ class _TrackingTabState extends State<TrackingTab> {
                 final newEps = (it['newEps'] as num?)?.toInt() ?? 0;
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: shellSurface(),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
+                  decoration: glassDeco(radius: 16),
                   child: ListTile(
                     leading: ClipRRect(
                       borderRadius: BorderRadius.circular(8),
@@ -7457,10 +7493,7 @@ class _LibraryTabState extends State<LibraryTab> {
       child: Container(
         margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
         padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: shellSurface(),
-          borderRadius: BorderRadius.circular(12),
-        ),
+        decoration: glassDeco(radius: 16),
         child: Row(
           children: [
             ClipRRect(
