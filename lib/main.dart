@@ -2114,21 +2114,21 @@ class _HomeTabState extends State<HomeTab> {
   Widget _pill(String label, bool selected, VoidCallback onTap) {
     final dark = shellIsDark();
     return Padding(
-      padding: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsets.only(right: 4),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(13),
         child: Container(
-          height: 32,
+          height: 26,
           alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: selected
-              ? glassDeco(radius: 16, tint: const Color(0xFF1D4ED8))
-              : glassDeco(radius: 16),
+              ? glassDeco(radius: 13, tint: const Color(0xFF1D4ED8))
+              : glassDeco(radius: 13),
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 12,
               color: selected
                   ? Colors.white
                   : (dark ? Colors.white70 : Colors.black87),
@@ -2173,10 +2173,10 @@ class _HomeTabState extends State<HomeTab> {
     return [
       for (final g in groups)
         SizedBox(
-          height: 38,
+          height: 30,
           child: ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
             children: [
               for (final v in (g['value'] as List? ?? const []))
                 if (v is Map)
@@ -2343,7 +2343,7 @@ class _HomeTabState extends State<HomeTab> {
             // 分类文字页签：选中蓝色+下划线
             if (_classes.isNotEmpty)
               SizedBox(
-                height: 44,
+                height: 34,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -2352,7 +2352,7 @@ class _HomeTabState extends State<HomeTab> {
                       InkWell(
                         onTap: () => _category(c['id']!),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 9),
+                          padding: const EdgeInsets.symmetric(horizontal: 7),
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
                             border: Border(
@@ -2367,7 +2367,7 @@ class _HomeTabState extends State<HomeTab> {
                           child: Text(
                             c['name']!,
                             style: TextStyle(
-                              fontSize: 15,
+                              fontSize: 13,
                               fontWeight: _classId == c['id']
                                   ? FontWeight.w600
                                   : FontWeight.normal,
@@ -2388,12 +2388,12 @@ class _HomeTabState extends State<HomeTab> {
             if (_list.isNotEmpty) ...[
               if ((_filters[_classId] ?? const []).isEmpty)
                 SizedBox(
-                  height: 38,
+                  height: 30,
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 3,
+                      vertical: 1,
                     ),
                     children: [
                       for (final y in _years)
@@ -2403,12 +2403,12 @@ class _HomeTabState extends State<HomeTab> {
                 ),
               if (!_hasSpiderSort)
                 SizedBox(
-                  height: 38,
+                  height: 30,
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 3,
+                      vertical: 1,
                     ),
                     children: [
                       for (final t in ['时间', '人气', '名称'])
