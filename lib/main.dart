@@ -651,6 +651,62 @@ ThemeData shellTheme(Brightness brightness) {
         ),
       ),
     ),
+    // 每个功能按键都包玻璃：图标钮/文字钮/分段钮/悬浮钮统一
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        backgroundColor: Colors.white.withValues(alpha: dark ? 0.13 : 0.50),
+        foregroundColor: dark ? Colors.white : Colors.black87,
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.36 : 0.85),
+          width: 0.9,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        backgroundColor: Colors.white.withValues(alpha: dark ? 0.09 : 0.38),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.30 : 0.80),
+          width: 0.8,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        backgroundColor: Colors.white.withValues(alpha: dark ? 0.10 : 0.42),
+        selectedBackgroundColor: accent.withValues(alpha: 0.78),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.34 : 0.82),
+          width: 0.9,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+    ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: accent.withValues(alpha: 0.82),
+      foregroundColor: Colors.white,
+      elevation: 6,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: 0.55),
+          width: 0.9,
+        ),
+      ),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStatePropertyAll(Colors.white.withValues(alpha: 0.95)),
+      trackColor: WidgetStateProperty.resolveWith(
+        (st) => st.contains(WidgetState.selected)
+            ? accent.withValues(alpha: 0.80)
+            : Colors.white.withValues(alpha: dark ? 0.16 : 0.45),
+      ),
+      trackOutlineColor: WidgetStatePropertyAll(
+        Colors.white.withValues(alpha: dark ? 0.36 : 0.85),
+      ),
+    ),
     dividerColor: dark ? Colors.white12 : Colors.black12,
   );
 }
@@ -2739,6 +2795,7 @@ class _DetailPageState extends State<DetailPage> {
   String _flag = '';
   Map<String, dynamic>? _tmdb;
   List<Map<String, dynamic>> _cast = [];
+  int _epRange = 0; // 选集分段：0=1-20,1=21-40...
 
   String get _name => '${_vod['vod_name'] ?? widget.vod.name}';
   String get _pic =>
@@ -3441,6 +3498,10 @@ class _DetailPageState extends State<DetailPage> {
                       height: 38,
                       child: IconButton(
                         padding: EdgeInsets.zero,
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          side: BorderSide.none,
+                        ),
                         icon: const Icon(
                           Icons.arrow_back,
                           size: 20,
@@ -3464,11 +3525,19 @@ class _DetailPageState extends State<DetailPage> {
                           children: [
                             IconButton(
                               tooltip: '去片头片尾',
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                side: BorderSide.none,
+                              ),
                               icon: const Icon(Icons.content_cut, size: 20),
                               onPressed: _showSkipSettings,
                             ),
                             IconButton(
                               tooltip: '匹配 TMDB',
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                side: BorderSide.none,
+                              ),
                               icon: Icon(
                                 Icons.movie_creation_outlined,
                                 size: 20,
@@ -3481,6 +3550,10 @@ class _DetailPageState extends State<DetailPage> {
                             ),
                             IconButton(
                               tooltip: '追剧',
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                side: BorderSide.none,
+                              ),
                               icon: Icon(
                                 appState.isTracking(
                                       widget.site.key,
@@ -3501,6 +3574,10 @@ class _DetailPageState extends State<DetailPage> {
                             ),
                             IconButton(
                               tooltip: '收藏',
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                side: BorderSide.none,
+                              ),
                               icon: Icon(
                                 fav ? Icons.favorite : Icons.favorite_border,
                                 size: 20,
@@ -3734,20 +3811,63 @@ class _DetailPageState extends State<DetailPage> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
+                        if (_eps.length > 20) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            height: 36,
+                            child: ListView(
+                              scrollDirection: Axis.horizontal,
+                              children: [
+                                for (var r = 0; r * 20 < _eps.length; r++)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: InkWell(
+                                      onTap: () => setState(() => _epRange = r),
+                                      borderRadius: BorderRadius.circular(16),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 8,
+                                        ),
+                                        decoration: glassDeco(
+                                          radius: 16,
+                                          dark: true,
+                                          tint: _epRange == r
+                                              ? const Color(0xFF2F7CF6)
+                                              : null,
+                                        ),
+                                        child: Text(
+                                          '${r * 20 + 1}-${(r * 20 + 20).clamp(0, _eps.length)}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
                         SizedBox(
-                          height: 132,
+                          height: 124,
                           child: ListView.builder(
                             scrollDirection: Axis.horizontal,
-                            itemCount: _eps.length,
-                            itemBuilder: (_, i) {
+                            itemCount: (_eps.length - _epRange * 20).clamp(
+                              0,
+                              20,
+                            ),
+                            itemBuilder: (_, j) {
+                              final i = _epRange * 20 + j;
                               final ep = _eps[i];
                               final isCurrent =
                                   '${_historyItem?['epName'] ?? ''}' == ep.name;
                               return InkWell(
                                 onTap: () => _play(ep, flag: _flag, index: i),
                                 child: Container(
-                                  width: 168,
+                                  width: 156,
                                   margin: const EdgeInsets.only(right: 10),
                                   decoration: glassDeco(
                                     radius: 14,
@@ -3769,14 +3889,14 @@ class _DetailPageState extends State<DetailPage> {
                                           children: [
                                             _backdrop.isEmpty
                                                 ? Container(
-                                                    height: 94,
-                                                    width: 168,
+                                                    height: 86,
+                                                    width: 156,
                                                     color: Colors.grey.shade800,
                                                   )
                                                 : Image.network(
                                                     _backdrop,
-                                                    height: 94,
-                                                    width: 168,
+                                                    height: 86,
+                                                    width: 156,
                                                     fit: BoxFit.cover,
                                                     cacheWidth: 720,
                                                     errorBuilder: (_, _, _) =>
@@ -3889,7 +4009,7 @@ class _DetailPageState extends State<DetailPage> {
                         ),
                         const SizedBox(height: 10),
                         SizedBox(
-                          height: 96,
+                          height: 112,
                           child: ListView.builder(
                             scrollDirection: Axis.horizontal,
                             itemCount: _cast.length,
@@ -3897,8 +4017,13 @@ class _DetailPageState extends State<DetailPage> {
                               final c = _cast[i];
                               final p = c['profile_path'];
                               return Container(
-                                width: 72,
+                                width: 76,
                                 margin: const EdgeInsets.only(right: 10),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8,
+                                  horizontal: 4,
+                                ),
+                                decoration: glassDeco(radius: 16, dark: true),
                                 child: Column(
                                   children: [
                                     CircleAvatar(
@@ -5045,7 +5170,11 @@ class _PlayerPageState extends State<PlayerPage> {
         tooltip: tip,
         iconSize: 21,
         visualDensity: VisualDensity.compact,
-        style: IconButton.styleFrom(foregroundColor: Colors.white),
+        style: IconButton.styleFrom(
+          foregroundColor: Colors.white,
+          backgroundColor: Colors.transparent,
+          side: BorderSide.none,
+        ),
         icon: Icon(icon),
         onPressed: () {
           onTap();
