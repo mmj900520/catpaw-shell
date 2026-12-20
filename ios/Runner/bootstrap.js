@@ -26,6 +26,37 @@ process.env.DEV_HTTP_PORT = String(port);
 process.chdir(dataDir);
 
 const portFile = path.join(dataDir, 'port.txt');
+// 运行日志：console 输出落盘 node.log，壳子日志页增量回读。
+// 上限约 512KB，超限截断保留后半，防爆存储。
+const nodeLogFile = path.join(dataDir, 'node.log');
+let nodeLogBytes = 0;
+try { nodeLogBytes = fs.statSync(nodeLogFile).size; } catch (e) {}
+function writeNodeLog(level, args) {
+  try {
+    const msg = args.map((a) => {
+      if (a instanceof Error) return a.stack || a.message;
+      if (typeof a === 'string') return a;
+      try { return JSON.stringify(a); } catch (e) { return String(a); }
+    }).join(' ');
+    const d = new Date();
+    const two = (n) => String(n).padStart(2, '0');
+    const line = '[' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' +
+      two(d.getSeconds()) + '][' + level + '] ' +
+      msg.slice(0, 2000).replace(/\n/g, '\\n') + '\n';
+    fs.appendFileSync(nodeLogFile, line);
+    nodeLogBytes += Buffer.byteLength(line);
+    if (nodeLogBytes > 512 * 1024) {
+      const keep = fs.readFileSync(nodeLogFile).slice(-256 * 1024);
+      fs.writeFileSync(nodeLogFile, keep);
+      nodeLogBytes = keep.length;
+    }
+  } catch (e) {}
+}
+for (const [fn, level] of [['log', 'INFO'], ['info', 'INFO'],
+    ['warn', 'WARN'], ['error', 'ERROR'], ['debug', 'DEBUG']]) {
+  const orig = console[fn].bind(console);
+  console[fn] = (...args) => { writeNodeLog(level, args); orig(...args); };
+}
 const restartFile = path.join(dataDir, 'restart.request');
 
 let bundle = null;

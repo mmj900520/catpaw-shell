@@ -290,18 +290,18 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               setDivider(),
               setRow(
-                Icons.settings_outlined,
-                '通用配置',
+                Icons.list_alt_outlined,
+                '站源列表设置',
                 activeSub.isEmpty
-                    ? '当前订阅包的站源管理与配置'
-                    : '随当前订阅「${activeSub['name']}」走 · 站源管理与配置',
+                    ? '通用配置 · 当前订阅包的站源管理'
+                    : '通用配置 · 随当前订阅「${activeSub['name']}」走',
                 () async {
                   await appState.ensureService();
                   if (!context.mounted) return;
                   pushPage(
                     context,
                     WebPage(
-                      title: '通用配置',
+                      title: '站源列表设置',
                       url: NodeEngine.normalize('$kBase/website'),
                     ),
                   );
@@ -437,9 +437,16 @@ class _SettingsTabState extends State<SettingsTab> {
             setGroupLabel('开发者'),
             setCard([
               setRow(
+                Icons.article_outlined,
+                '运行日志',
+                '实时日志：服务 / 请求 / Node / 播放 / Dart 错误',
+                () => pushPage(context, const LogPage()),
+              ),
+              setDivider(),
+              setRow(
                 Icons.bug_report_outlined,
                 'catpaw 调试',
-                '启动与管理 catpaw 实例、查看运行日志',
+                '启动与管理 catpaw 实例、服务状态',
                 () => pushPage(context, const DebugPage()),
               ),
             ]),
@@ -2159,7 +2166,7 @@ Future<String> runDataCleanup(Set<String> checked) async {
     done.add('同步缓存');
   }
   if (checked.contains('log')) {
-    appState.debugLog.clear();
+    AppLog.clear();
     done.add('日志');
   }
   if (checked.contains('history')) {
@@ -3204,44 +3211,279 @@ class _DebugPageState extends State<DebugPage> {
           ),
           setGroupLabel('运行日志'),
           setCard([
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-              child: Row(
-                children: [
-                  const Expanded(child: Text('最近日志（新到旧）')),
-                  TextButton(
-                    onPressed: () async {
-                      await Clipboard.setData(
-                        ClipboardData(text: appState.debugLog.join('\n')),
-                      );
-                      if (context.mounted) toast(context, '日志已复制');
-                    },
-                    child: const Text('复制'),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      appState.debugLog.clear();
-                      setState(() {});
-                    },
-                    child: const Text('清空'),
-                  ),
-                ],
-              ),
+            setRow(
+              Icons.article_outlined,
+              '打开运行日志',
+              '共 ${AppLog.entries.length} 条，实时滚动 / 筛选 / 导出',
+              () => pushPage(context, const LogPage()),
             ),
-            if (appState.debugLog.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('暂无日志', style: TextStyle(color: Colors.grey)),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                child: SelectableText(
-                  appState.debugLog.take(120).join('\n'),
-                  style: const TextStyle(fontSize: 11, height: 1.5),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// 开发者：运行实时日志
+// ============================================================
+class LogPage extends StatefulWidget {
+  const LogPage({super.key});
+  @override
+  State<LogPage> createState() => _LogPageState();
+}
+
+class _LogPageState extends State<LogPage> {
+  final _scroll = ScrollController();
+  final _search = TextEditingController();
+  Timer? _nodeTimer;
+  String _filter = '全部';
+  bool _autoScroll = true;
+  bool _paused = false;
+  int _seenRevision = 0;
+
+  static const _filters = ['全部', '错误', '警告', '服务', '请求', 'Node', '播放', 'Dart'];
+
+  @override
+  void initState() {
+    super.initState();
+    _seenRevision = AppLog.revision.value;
+    AppLog.revision.addListener(_onLog);
+    // Node 日志落盘回读：打开页面期间每 2 秒增量拉一次
+    AppLog.ingestNode();
+    _nodeTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => AppLog.ingestNode(),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _jumpBottom());
+  }
+
+  @override
+  void dispose() {
+    AppLog.revision.removeListener(_onLog);
+    _nodeTimer?.cancel();
+    _scroll.dispose();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _onLog() {
+    if (!mounted || _paused) return;
+    _seenRevision = AppLog.revision.value;
+    setState(() {});
+    if (_autoScroll) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpBottom());
+    }
+  }
+
+  void _jumpBottom() {
+    if (_scroll.hasClients) {
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    }
+  }
+
+  List<LogEntry> get _visible {
+    final kw = _search.text.trim().toLowerCase();
+    return AppLog.entries.where((e) {
+      final okFilter = switch (_filter) {
+        '全部' => true,
+        '错误' => e.level == LogLevel.error,
+        '警告' => e.level == LogLevel.warn || e.level == LogLevel.error,
+        _ => e.cat == _filter,
+      };
+      if (!okFilter) return false;
+      if (kw.isEmpty) return true;
+      return e.line.toLowerCase().contains(kw);
+    }).toList();
+  }
+
+  Color _levelColor(LogLevel l) => switch (l) {
+    LogLevel.error => const Color(0xFFFF6B6B),
+    LogLevel.warn => const Color(0xFFFFC24B),
+    LogLevel.debug => Colors.grey,
+    LogLevel.info => const Color(0xFF9ED1A3),
+  };
+
+  Future<void> _copy(List<LogEntry> list) async {
+    await Clipboard.setData(ClipboardData(text: AppLog.dump(list)));
+    if (mounted) toast(context, '已复制 ${list.length} 条日志');
+  }
+
+  Future<void> _export(List<LogEntry> list) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final t = DateTime.now();
+      String two(int n) => n.toString().padLeft(2, '0');
+      final name =
+          'xiaodan-log-${t.year}${two(t.month)}${two(t.day)}-${two(t.hour)}${two(t.minute)}${two(t.second)}.txt';
+      final f = File('${dir.path}/$name');
+      await f.writeAsString(
+        '小蛋运行日志 导出于 $t\n状态: ${appState.status} / 站源 ${appState.sites.length} / 端口 ${NodeEngine.currentPort}\n'
+        '----------------------------------------\n${AppLog.dump(list)}\n',
+        flush: true,
+      );
+      final ok = await const MethodChannel(
+        'catpaw/node',
+      ).invokeMethod<bool>('shareFile', {'path': f.path});
+      if (ok != true) await _copy(list);
+    } catch (e) {
+      AppLog.error('服务', '导出日志失败: $e');
+      await _copy(list);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = _visible;
+    final errCount = AppLog.entries
+        .where((e) => e.level == LogLevel.error)
+        .length;
+    final newWhilePaused = _paused
+        ? AppLog.revision.value - _seenRevision
+        : 0;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('运行日志 (${list.length}/${AppLog.entries.length})'),
+        actions: [
+          IconButton(
+            tooltip: _paused ? '继续' : '暂停',
+            icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+            onPressed: () => setState(() {
+              _paused = !_paused;
+              if (!_paused) {
+                _seenRevision = AppLog.revision.value;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => _jumpBottom(),
+                );
+              }
+            }),
+          ),
+          IconButton(
+            tooltip: '复制当前筛选',
+            icon: const Icon(Icons.copy_all_outlined),
+            onPressed: list.isEmpty ? null : () => _copy(list),
+          ),
+          IconButton(
+            tooltip: '导出分享',
+            icon: const Icon(Icons.ios_share),
+            onPressed: list.isEmpty ? null : () => _export(list),
+          ),
+          IconButton(
+            tooltip: '清空',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: AppLog.entries.isEmpty
+                ? null
+                : () async {
+                    if (await askConfirm(context, '清空日志', '确定清空全部运行日志？')) {
+                      AppLog.clear();
+                      if (mounted) setState(() {});
+                    }
+                  },
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: TextField(
+              controller: _search,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: '搜索日志关键字',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
                 ),
               ),
-          ]),
+            ),
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              children: [
+                for (final f in _filters)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(
+                        f == '错误' && errCount > 0 ? '错误 $errCount' : f,
+                      ),
+                      selected: _filter == f,
+                      onSelected: (_) => setState(() => _filter = f),
+                    ),
+                  ),
+                FilterChip(
+                  label: const Text('自动滚动'),
+                  selected: _autoScroll,
+                  onSelected: (v) {
+                    setState(() => _autoScroll = v);
+                    if (v) _jumpBottom();
+                  },
+                ),
+              ],
+            ),
+          ),
+          if (_paused)
+            Container(
+              width: double.infinity,
+              color: const Color(0xFF3A2E12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Text(
+                '已暂停${newWhilePaused > 0 ? '，期间新增 $newWhilePaused 条' : ''}，点右上 ▶ 继续',
+                style: const TextStyle(fontSize: 12, color: Color(0xFFFFC24B)),
+              ),
+            ),
+          Expanded(
+            child: list.isEmpty
+                ? const Center(
+                    child: Text(
+                      '暂无日志\n操作 App 后这里实时滚动',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  )
+                : ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
+                    itemCount: list.length,
+                    itemBuilder: (_, i) {
+                      final e = list[i];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: SelectableText.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: '${e.clock} ',
+                                style: const TextStyle(color: Colors.grey),
+                              ),
+                              TextSpan(
+                                text: '[${e.levelName}][${e.cat}] ',
+                                style: TextStyle(
+                                  color: _levelColor(e.level),
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              TextSpan(
+                                text:
+                                    '${e.msg}${e.repeat > 1 ? ' (x${e.repeat})' : ''}',
+                              ),
+                            ],
+                          ),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            height: 1.45,
+                            fontFamily: 'Menlo',
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
         ],
       ),
     );

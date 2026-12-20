@@ -81,6 +81,28 @@ import UIKit
         result(controller != nil)
         return
       }
+      if call.method == "shareFile" {
+        guard let args = call.arguments as? [String: Any],
+          let path = args["path"] as? String
+        else {
+          result(false)
+          return
+        }
+        let vc = UIActivityViewController(
+          activityItems: [URL(fileURLWithPath: path)], applicationActivities: nil)
+        let window = UIApplication.shared.connectedScenes
+          .compactMap { $0 as? UIWindowScene }
+          .flatMap { $0.windows }
+          .first { $0.isKeyWindow }
+        if let root = window?.rootViewController {
+          vc.popoverPresentationController?.sourceView = root.view
+          root.present(vc, animated: true)
+          result(true)
+        } else {
+          result(false)
+        }
+        return
+      }
       if call.method == "status" {
         result(NodeRunner.isRunning())
         return

@@ -15,6 +15,152 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 part 'settings_pages.dart';
 
+// ============================================================
+// 运行实时日志（查 BUG 用）：结构化条目 + 环形上限，防爆内存。
+// 分类：服务/请求/Node/播放/Dart。写入前脱敏：URL 去 query、
+// token/cookie/key 类参数打码、单条截断，签名直链不进日志。
+// ============================================================
+enum LogLevel { debug, info, warn, error }
+
+class LogEntry {
+  LogEntry(this.time, this.level, this.cat, this.msg);
+  DateTime time;
+  final LogLevel level;
+  final String cat;
+  final String msg;
+  int repeat = 1;
+  String get levelName => switch (level) {
+    LogLevel.debug => 'DEBUG',
+    LogLevel.info => 'INFO',
+    LogLevel.warn => 'WARN',
+    LogLevel.error => 'ERROR',
+  };
+  String get clock {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(time.hour)}:${two(time.minute)}:${two(time.second)}';
+  }
+
+  String get line =>
+      '$clock [$levelName][$cat] $msg${repeat > 1 ? ' (x$repeat)' : ''}';
+}
+
+class AppLog {
+  static const int maxEntries = 1000;
+  static final List<LogEntry> entries = [];
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  static String sanitize(String s) {
+    var out = s.replaceAllMapped(
+      RegExp(r'https?://[^\s"'
+          "'"
+          r')\]]+'),
+      (m) {
+        final u = m.group(0)!;
+        final q = u.indexOf('?');
+        return q > 0 ? '${u.substring(0, q)}?…(已脱敏)' : u;
+      },
+    );
+    out = out.replaceAllMapped(
+      RegExp(
+        r'(token|cookie|password|passwd|api[_-]?key|authorization|secret)\s*[:=]\s*[^\s,;]+',
+        caseSensitive: false,
+      ),
+      (m) => '${m.group(1)}=***(已脱敏)',
+    );
+    if (out.length > 2000) out = '${out.substring(0, 2000)}…(截断)';
+    return out;
+  }
+
+  static void add(LogLevel level, String cat, String msg) {
+    final clean = sanitize(msg.trim());
+    if (clean.isEmpty) return;
+    final now = DateTime.now();
+    if (entries.isNotEmpty) {
+      final last = entries.last;
+      if (last.cat == cat &&
+          last.msg == clean &&
+          now.difference(last.time) < const Duration(seconds: 5)) {
+        last.repeat++;
+        last.time = now;
+        revision.value++;
+        return;
+      }
+    }
+    entries.add(LogEntry(now, level, cat, clean));
+    if (entries.length > maxEntries) {
+      entries.removeRange(0, entries.length - maxEntries);
+    }
+    revision.value++;
+  }
+
+  static void debug(String cat, String msg) => add(LogLevel.debug, cat, msg);
+  static void info(String cat, String msg) => add(LogLevel.info, cat, msg);
+  static void warn(String cat, String msg) => add(LogLevel.warn, cat, msg);
+  static void error(String cat, String msg) => add(LogLevel.error, cat, msg);
+
+  static void clear() {
+    entries.clear();
+    revision.value++;
+  }
+
+  static String dump([Iterable<LogEntry>? list]) =>
+      (list ?? entries).map((e) => e.line).join('\n');
+
+  // ---- Node 日志回读：bootstrap 把 console 输出追加到 node.log ----
+  static int _nodeOffset = 0;
+  static String _nodePartial = '';
+  static bool _ingesting = false;
+
+  static Future<void> ingestNode() async {
+    if (_ingesting || NodeEngine.dataDir.isEmpty) return;
+    _ingesting = true;
+    try {
+      final f = File('${NodeEngine.dataDir}/node.log');
+      if (!await f.exists()) return;
+      final len = await f.length();
+      if (len < _nodeOffset) {
+        _nodeOffset = 0;
+        _nodePartial = '';
+      }
+      if (len == _nodeOffset) return;
+      // 只读最近一段，防日志文件过大卡 UI；首次回读只取尾部 64KB
+      final cap = _nodeOffset == 0 ? 64 * 1024 : 256 * 1024;
+      final start = len - _nodeOffset > cap ? len - cap : _nodeOffset;
+      final raf = await f.open();
+      try {
+        await raf.setPosition(start);
+        final bytes = await raf.read(len - start);
+        _nodeOffset = len;
+        final text = _nodePartial + utf8.decode(bytes, allowMalformed: true);
+        final lines = text.split('\n');
+        _nodePartial = lines.removeLast();
+        for (final raw in lines) {
+          final line = raw.trim();
+          if (line.isEmpty) continue;
+          // 格式：[HH:mm:ss][LEVEL] 内容（bootstrap 写入）
+          final m = RegExp(
+            r'^\[(\d{2}:\d{2}:\d{2})\]\[(DEBUG|INFO|WARN|ERROR)\]\s?(.*)$',
+          ).firstMatch(line);
+          final level = switch (m?.group(2)) {
+            'ERROR' => LogLevel.error,
+            'WARN' => LogLevel.warn,
+            'DEBUG' => LogLevel.debug,
+            _ => LogLevel.info,
+          };
+          add(level, 'Node', m?.group(3) ?? line);
+        }
+      } finally {
+        await raf.close();
+      }
+    } catch (_) {
+      // 日志回读失败不能影响 App 本身
+    } finally {
+      _ingesting = false;
+    }
+  }
+}
+
+
 const String kDefaultSourceUrl =
     'https://raw.githubusercontent.com/mmj900520/catpaw-uzn/refs/heads/main/dist/index.js.md5';
 const String kDefaultSourceName = '小蛋源';
@@ -98,8 +244,31 @@ List<(String, String)> parsePlayUrls(dynamic raw) {
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Dart 错误全量进运行日志，查 BUG 时不用连电脑看控制台。
+  final origDebugPrint = debugPrint;
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null && message.isNotEmpty) {
+      AppLog.debug('Dart', message);
+    }
+    origDebugPrint(message, wrapWidth: wrapWidth);
+  };
+  FlutterError.onError = (details) {
+    AppLog.error(
+      'Dart',
+      'FlutterError: ${details.exceptionAsString()}\n${details.stack ?? ''}',
+    );
+    FlutterError.presentError(details);
+  };
+  ui.PlatformDispatcher.instance.onError = (error, stack) {
+    AppLog.error('Dart', '未捕获异常: $error\n$stack');
+    return true;
+  };
   MediaKit.ensureInitialized();
-  runApp(const ShellApp());
+  AppLog.info('服务', 'App 启动');
+  runZonedGuarded(
+    () => runApp(const ShellApp()),
+    (error, stack) => AppLog.error('Dart', 'Zone 异常: $error\n$stack'),
+  );
 }
 
 class ShellApp extends StatelessWidget {
@@ -307,13 +476,25 @@ class Http {
     try {
       return await run(NodeEngine.normalize(url));
     } catch (e) {
-      if (!NodeEngine.isLocalUrl(target) || !_isConnFailure(e)) rethrow;
+      if (!NodeEngine.isLocalUrl(target) || !_isConnFailure(e)) {
+        AppLog.error('请求', '失败 $target -> $e');
+        rethrow;
+      }
+      AppLog.warn('请求', '本地服务连接失败，尝试恢复后重试: $target -> $e');
       _lastHealthOk = null;
       resetClient();
       final hook = NodeEngine.recoverHook;
-      if (hook == null || !await hook()) rethrow;
+      if (hook == null || !await hook()) {
+        AppLog.error('请求', '恢复失败，请求放弃: $target');
+        rethrow;
+      }
       _lastHealthOk = DateTime.now();
-      return run(NodeEngine.normalize(url));
+      try {
+        return await run(NodeEngine.normalize(url));
+      } catch (e2) {
+        AppLog.error('请求', '重试仍失败 $target -> $e2');
+        rethrow;
+      }
     }
   }
 
@@ -350,14 +531,19 @@ class Http {
     Duration timeout = const Duration(seconds: 10),
   }) async {
     final target = NodeEngine.normalize(url);
-    final req = await _client.getUrl(Uri.parse(target));
-    req.headers.set('User-Agent', 'CatPawShell/0.2');
-    final resp = await req.close().timeout(timeout);
-    final text = await resp.transform(utf8.decoder).join().timeout(timeout);
-    if (resp.statusCode != 200) {
-      throw HttpException('HTTP ${resp.statusCode} for $target');
+    try {
+      final req = await _client.getUrl(Uri.parse(target));
+      req.headers.set('User-Agent', 'CatPawShell/0.2');
+      final resp = await req.close().timeout(timeout);
+      final text = await resp.transform(utf8.decoder).join().timeout(timeout);
+      if (resp.statusCode != 200) {
+        throw HttpException('HTTP ${resp.statusCode} for $target');
+      }
+      return jsonDecode(text);
+    } catch (e) {
+      AppLog.warn('请求', '直连失败 $target -> $e');
+      rethrow;
     }
-    return jsonDecode(text);
   }
 
   static Future<dynamic> postJson(
@@ -513,15 +699,8 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> subscriptions = [];
   List<Map<String, dynamic>> liveSources = [];
   List<Map<String, dynamic>> mediaServers = [];
-  final List<String> debugLog = [];
-
   void touch() => notifyListeners();
-  void log(String msg) {
-    final t = DateTime.now();
-    String two(int n) => n.toString().padLeft(2, '0');
-    debugLog.insert(0, '${two(t.hour)}:${two(t.minute)}:${two(t.second)} $msg');
-    if (debugLog.length > 300) debugLog.removeRange(300, debugLog.length);
-  }
+  void log(String msg) => AppLog.info('服务', msg);
 
   Future<void> saveCfg() async {
     await savePref('nativeSettings', jsonEncode(cfg));
@@ -560,6 +739,7 @@ class AppState extends ChangeNotifier {
     if (filePort != null) NodeEngine.currentPort = filePort;
     if (await Http.ping()) return true;
 
+    AppLog.warn('服务', '健康检查不通，开始恢复本地服务');
     setStatus('本地服务失效，正在恢复…');
     Http.resetClient();
     if (!await NodeEngine.isThreadAlive()) {
@@ -575,6 +755,7 @@ class AppState extends ChangeNotifier {
       if (await Http.ping()) {
         await _refreshConfig();
         serviceGeneration++;
+        AppLog.info('服务', '本地服务恢复成功，端口 ${NodeEngine.currentPort}');
         setStatus('就绪：${sites.length} 个站源');
         notifyListeners();
         return true;
@@ -876,6 +1057,7 @@ class AppState extends ChangeNotifier {
         }
       } catch (e) {
         if (!await indexFile.exists()) rethrow;
+        AppLog.warn('服务', '源包更新失败，用本地缓存: $e');
         setStatus('更新失败，用本地缓存');
       }
 
@@ -933,7 +1115,10 @@ class AppState extends ChangeNotifier {
       }
       await saveNamedList('subscriptions', subscriptions);
       setStatus('就绪：${sites.length} 个站源');
+      unawaited(AppLog.ingestNode());
     } catch (e) {
+      AppLog.error('服务', '加载订阅失败: $e');
+      unawaited(AppLog.ingestNode());
       setStatus('失败：$e');
     } finally {
       busy = false;
@@ -1840,6 +2025,7 @@ class _DetailPageState extends State<DetailPage> {
       });
       _loadTmdb();
     } catch (e) {
+      AppLog.error('播放', '解析播放地址失败「$_name ${ep.name}」: $e');
       if (mounted) setState(() => _status = '失败：$e');
     }
   }
@@ -3265,7 +3451,10 @@ class _PlayerPageState extends State<PlayerPage> {
     _hdrController = HdrVideoController(_player);
     _errSub = _player.stream.error.listen((e) {
       if (mounted) setState(() => _error = e);
-      if (e.isNotEmpty) _maybeAutoSwitch('播放出错');
+      if (e.isNotEmpty) {
+        AppLog.error('播放', 'MPV 错误「${widget.title} ${widget.epName}」: $e');
+        _maybeAutoSwitch('播放出错');
+      }
     });
     _bufSub = _player.stream.buffering.listen((b) {
       _bufferingSince = b ? (_bufferingSince ?? DateTime.now()) : null;
@@ -3468,6 +3657,7 @@ class _PlayerPageState extends State<PlayerPage> {
         widget.onProgress?.call(Duration.zero, Duration.zero, ep);
       }
     } catch (e) {
+      AppLog.error('播放', '切集失败: $e');
       _toast('切集失败：$e');
     }
   }
@@ -3492,6 +3682,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (idx < 0) idx = _epIndex.clamp(0, eps.length - 1);
     final pos = _player.state.position;
     _autoSwitching = true;
+    AppLog.warn('播放', '$reason，自动切换线路「$_flag」->「$next」');
     _toast('$reason，自动切换到「$next」线路…');
     try {
       await _switchEpisode(next, idx, start: pos, auto: true);
