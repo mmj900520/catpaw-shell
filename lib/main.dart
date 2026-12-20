@@ -1700,7 +1700,7 @@ class _HomeTabState extends State<HomeTab> {
                     child: Container(
                       width: 44,
                       height: 44,
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         color: shellSurface(),
                         shape: BoxShape.circle,
                       ),
@@ -1718,7 +1718,7 @@ class _HomeTabState extends State<HomeTab> {
                     child: Container(
                       width: 44,
                       height: 44,
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         color: shellSurface(),
                         shape: BoxShape.circle,
                       ),
