@@ -3480,6 +3480,10 @@ class _PlayerPageState extends State<PlayerPage> {
   late final HdrVideoController _hdrController;
   bool _useHdr = false;
   bool _hdrDecided = false;
+  DateTime? _openedAt;
+  int _videoStage = 0;
+  bool _videoFallbackBusy = false;
+  bool _videoLogged = false;
   String _error = '';
   late String _currentUrl;
   late String _currentLabel;
@@ -3582,7 +3586,10 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
-  void _open(String label, String url, {Duration? start}) {
+  void _open(String label, String url, {Duration? start, bool keepStage = false}) {
+    if (!keepStage) _videoStage = 0;
+    _openedAt = DateTime.now();
+    _videoLogged = false;
     setState(() {
       _currentLabel = label;
       _currentUrl = url;
@@ -3619,7 +3626,19 @@ class _PlayerPageState extends State<PlayerPage> {
       return;
     }
     _open(_currentLabel, _currentUrl, start: _initialStart());
+    // awaitVideoOutput 只轮询 2 秒，必须等轨道已知再调用：
+    // 网盘/慢源 2 秒内还没出视频轨就误判失败、拆 HDR 重开，
+    // 标准纹理接不上就只剩声音没画面。等视频参数出现（最长 20 秒）。
+    for (var i = 0; i < 40 && mounted; i++) {
+      final vp = _player.state.videoParams;
+      if ((vp.w ?? 0) > 0 && (vp.h ?? 0) > 0) break;
+      if (_error.isNotEmpty) break;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (!mounted) return;
     final start = await _hdrController.awaitVideoOutput();
+    AppLog.info('播放', 'HDR 输出检查: $start, useHdr=$_useHdr, '
+        'video=${_player.state.videoParams.w}x${_player.state.videoParams.h}');
     if (!mounted) return;
     if (start != HdrOutputStart.started) {
       await _hdrController.detach();
@@ -3666,6 +3685,53 @@ class _PlayerPageState extends State<PlayerPage> {
     await _setProp('sub-opacity', cfgNum('subtitleOpacity', 1.0).toString());
   }
 
+
+  // 有声无画看门狗：播放推进但无视频尺寸/无视频输出时，
+  // 先拆 HDR 切标准输出，再关硬解重开，都从当前进度续播。
+  Future<void> _videoWatchdog() async {
+    if (_videoFallbackBusy || _error.isNotEmpty) return;
+    final st = _player.state;
+    final opened = _openedAt;
+    if (opened == null || !st.playing || st.buffering) return;
+    if (DateTime.now().difference(opened) < const Duration(seconds: 8)) return;
+    if (st.position < const Duration(seconds: 3)) return;
+    final w = int.tryParse(_props['width'] ?? '') ?? st.videoParams.w ?? 0;
+    final h = int.tryParse(_props['height'] ?? '') ?? st.videoParams.h ?? 0;
+    final vo = (_props['current-vo'] ?? '').trim();
+    if (w > 0 && h > 0 && vo.isNotEmpty && vo != 'null') {
+      if (!_videoLogged) {
+        _videoLogged = true;
+        AppLog.info('播放', '视频输出正常: ${w}x$h vo=$vo '
+            'codec=${_props['video-format']} hwdec=${_props['hwdec-current']} hdr=$_useHdr');
+      }
+      return;
+    }
+    if (_videoStage >= 2) return;
+    _videoFallbackBusy = true;
+    final pos = st.position;
+    try {
+      if (_videoStage == 0 && _useHdr) {
+        _videoStage = 1;
+        AppLog.warn('播放', '有声无画(w=$w h=$h vo=$vo)，拆 HDR 切标准输出续播');
+        await _hdrController.detach();
+        if (!mounted) return;
+        setState(() { _useHdr = false; _hdrDecided = true; });
+        _toast('画面异常，已切换标准输出');
+        _open(_currentLabel, _currentUrl, start: pos, keepStage: true);
+      } else {
+        _videoStage = 2;
+        AppLog.warn('播放', '仍无画面(w=$w h=$h vo=$vo)，关硬解软件解码续播');
+        await _setProp('hwdec', 'no');
+        await _setProp('vid', 'auto');
+        if (!mounted) return;
+        _toast('画面异常，已切换软件解码');
+        _open(_currentLabel, _currentUrl, start: pos, keepStage: true);
+      }
+    } finally {
+      _videoFallbackBusy = false;
+    }
+  }
+
   Future<void> _pollBadges() async {
     const names = [
       'width',
@@ -3682,6 +3748,9 @@ class _PlayerPageState extends State<PlayerPage> {
       'video-params/gamma',
       'video-params/sig-peak',
       'hwdec-current',
+      'current-vo',
+      'vid',
+      'video-format',
     ];
     final values = await Future.wait(names.map(_prop));
     if (!mounted) return;
@@ -3703,6 +3772,7 @@ class _PlayerPageState extends State<PlayerPage> {
       }
     } catch (_) {}
     if (changed) setState(() {});
+    _videoWatchdog();
     // 卡顿检测：缓冲中且进度 12 秒没推进 -> 自动换线
     final since = _bufferingSince;
     if (_autoSwitch &&
