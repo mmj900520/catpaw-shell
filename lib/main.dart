@@ -342,10 +342,26 @@ class Glass extends StatelessWidget {
     final filter = ui.ImageFilter.compose(
       outer: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
       inner: const ui.ColorFilter.matrix(<double>[
-        lumR + (1 - lumR) * sat, lumG - lumG * sat, lumB - lumB * sat, 0, 0,
-        lumR - lumR * sat, lumG + (1 - lumG) * sat, lumB - lumB * sat, 0, 0,
-        lumR - lumR * sat, lumG - lumG * sat, lumB + (1 - lumB) * sat, 0, 0,
-        0, 0, 0, 1, 0,
+        lumR + (1 - lumR) * sat,
+        lumG - lumG * sat,
+        lumB - lumB * sat,
+        0,
+        0,
+        lumR - lumR * sat,
+        lumG + (1 - lumG) * sat,
+        lumB - lumB * sat,
+        0,
+        0,
+        lumR - lumR * sat,
+        lumG - lumG * sat,
+        lumB + (1 - lumB) * sat,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
       ]),
     );
     return ClipRRect(
@@ -1705,11 +1721,11 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     // 底栏图标按用户截图：房子/场记板/日历/叠层播放/电视/齿轮，
     // 选中实心、未选中描边
     IconData iconOf(String id, bool selected) => switch (id) {
-      'tmdb' =>
-        selected ? Icons.movie_creation : Icons.movie_creation_outlined,
+      'tmdb' => selected ? Icons.movie_creation : Icons.movie_creation_outlined,
       'calendar' =>
         selected ? Icons.calendar_month : Icons.calendar_month_outlined,
-      'library' => selected ? Icons.video_library : Icons.video_library_outlined,
+      'library' =>
+        selected ? Icons.video_library : Icons.video_library_outlined,
       'live' => selected ? Icons.live_tv : Icons.live_tv_outlined,
       'settings' => selected ? Icons.settings : Icons.settings_outlined,
       _ => selected ? Icons.home : Icons.home_outlined,
@@ -1719,7 +1735,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
       for (final id in ids)
         _visitedTabs.contains(id) ? pageOf(id) : const SizedBox.expand(),
     ];
-    final icons = [for (var i = 0; i < ids.length; i++) iconOf(ids[i], _tab == i)];
+    final icons = [
+      for (var i = 0; i < ids.length; i++) iconOf(ids[i], _tab == i),
+    ];
     if (_tab >= pages.length) _tab = pages.length - 1;
     final lockHash = '${appState.cfg['lockHash'] ?? ''}';
     return Scaffold(
@@ -4058,14 +4076,22 @@ class PlayerPage extends StatefulWidget {
 
 class _PlayerPageState extends State<PlayerPage> {
   late final Player _player;
-  late final VideoController _controller;
-  late final HdrVideoController _hdrController;
+  // 标准纹理与 HDR 表面互斥：VideoController 一创建就会异步把
+  // vo 写成 libmpv，若与 HDR attach 并存会竞态改写输出，
+  // 表现为有声音没画面。只在真正回退标准输出时才创建它。
+  VideoController? _controller;
+  HdrVideoController? _hdrController;
   bool _useHdr = false;
   bool _hdrDecided = false;
+  bool _hdrVerified = false;
+  int _openSession = 0;
   DateTime? _openedAt;
   int _videoStage = 0;
   bool _videoFallbackBusy = false;
   bool _videoLogged = false;
+  int _lastFrameNum = -1;
+  Duration _lastFramePos = Duration.zero;
+  DateTime _lastFrameAdvance = DateTime.now();
   String _error = '';
   late String _currentUrl;
   late String _currentLabel;
@@ -4175,8 +4201,12 @@ class _PlayerPageState extends State<PlayerPage> {
     bool keepStage = false,
   }) {
     if (!keepStage) _videoStage = 0;
+    final session = ++_openSession;
     _openedAt = DateTime.now();
     _videoLogged = false;
+    _lastFrameNum = -1;
+    _lastFramePos = Duration.zero;
+    _lastFrameAdvance = DateTime.now();
     setState(() {
       _currentLabel = label;
       _currentUrl = url;
@@ -4187,60 +4217,123 @@ class _PlayerPageState extends State<PlayerPage> {
       'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
       ..._headers,
     };
+    AppLog.info(
+      '播放',
+      '打开片源 session=$session output=${_useHdr ? 'HDR' : '标准'} '
+          'label=$label start=${start?.inSeconds ?? 0}s',
+    );
     _player.open(Media(url, httpHeaders: headers, start: start));
     _player.setRate(_rate);
+    // HDR 尚未验证时，等视频轨真正出现再查输出；慢源加载中
+    // 不拆表面、不重开，避免把正在下载的代理流打断。
+    if (_useHdr && !_hdrVerified) {
+      unawaited(_verifyHdrOutput(session));
+    }
   }
 
-  Future<void> _initHdr() async {
-    final eligibility = await hdrSurfaceEligibility();
-    if (!mounted) return;
-    if (!eligibility.eligible) {
+  void _ensureStandardController() {
+    _controller ??= VideoController(
+      _player,
+      configuration: VideoControllerConfiguration(
+        hwdec: _hwdec ? 'auto' : 'no',
+      ),
+    );
+  }
+
+  Future<void> _fallbackToStandard(
+    String reason, {
+    Duration? start,
+    bool reopen = true,
+  }) async {
+    if (_videoFallbackBusy) return;
+    _videoFallbackBusy = true;
+    final pos = start ?? _player.state.position;
+    try {
+      AppLog.warn('播放', '回退标准输出: $reason pos=${pos.inSeconds}s');
+      final hdr = _hdrController;
+      _hdrController = null;
+      _hdrVerified = false;
+      await hdr?.detach();
+      if (!mounted) return;
+      // detach 完成后再创建标准纹理控制器，二者永不同时写 vo。
+      _ensureStandardController();
+      setState(() {
+        _useHdr = false;
+        _hdrDecided = true;
+      });
+      if (reopen) {
+        _open(
+          _currentLabel,
+          _currentUrl,
+          start: pos > Duration.zero ? pos : _initialStart(),
+          keepStage: true,
+        );
+      }
+    } finally {
+      _videoFallbackBusy = false;
+    }
+  }
+
+  Future<void> _verifyHdrOutput(int session) async {
+    // 最长等 2 分钟视频轨出现；期间只观察，不拆、不重开。
+    for (var i = 0; i < 240; i++) {
+      if (!mounted || session != _openSession || !_useHdr) return;
+      final vp = _player.state.videoParams;
+      if ((vp.w ?? 0) > 0 && (vp.h ?? 0) > 0) break;
+      if (_error.isNotEmpty) return;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (!mounted || session != _openSession || !_useHdr) return;
+    final vp = _player.state.videoParams;
+    if ((vp.w ?? 0) <= 0 || (vp.h ?? 0) <= 0) {
+      AppLog.warn('播放', 'HDR 输出检查跳过: 视频轨仍未出现，不拆表面不重开');
+      return;
+    }
+    final hdr = _hdrController;
+    if (hdr == null) return;
+    final start = await hdr.awaitVideoOutput();
+    AppLog.info(
+      '播放',
+      'HDR 输出检查: $start, useHdr=$_useHdr, video=${vp.w}x${vp.h}',
+    );
+    if (!mounted || session != _openSession || !_useHdr) return;
+    if (start == HdrOutputStart.started) {
+      _hdrVerified = true;
       setState(() => _hdrDecided = true);
       return;
     }
-    setState(() => _useHdr = true);
-    final attach = await _hdrController.attach();
+    _videoStage = 1;
+    _toast('画面异常，已切换标准输出');
+    await _fallbackToStandard('HDR 输出未启动($start)');
+  }
+
+  Future<void> _startPlayback() async {
+    final eligibility = await hdrSurfaceEligibility();
     if (!mounted) return;
-    if (attach != HdrAttachResult.attached) {
-      await _hdrController.detach();
-      if (mounted) {
-        setState(() {
-          _useHdr = false;
-          _hdrDecided = true;
-        });
-      }
+    if (!eligibility.eligible) {
+      _ensureStandardController();
+      setState(() => _hdrDecided = true);
+      _open(_currentLabel, _currentUrl, start: _initialStart());
       return;
     }
-    _open(_currentLabel, _currentUrl, start: _initialStart());
-    // awaitVideoOutput 只轮询 2 秒，必须等轨道已知再调用：
-    // 网盘/慢源 2 秒内还没出视频轨就误判失败、拆 HDR 重开，
-    // 标准纹理接不上就只剩声音没画面。等视频参数出现（最长 20 秒）。
-    for (var i = 0; i < 40 && mounted; i++) {
-      final vp = _player.state.videoParams;
-      if ((vp.w ?? 0) > 0 && (vp.h ?? 0) > 0) break;
-      if (_error.isNotEmpty) break;
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-    }
+    final hdr = HdrVideoController(_player);
+    _hdrController = hdr;
+    setState(() => _useHdr = true);
+    final attach = await hdr.attach();
     if (!mounted) return;
-    final start = await _hdrController.awaitVideoOutput();
-    AppLog.info(
-      '播放',
-      'HDR 输出检查: $start, useHdr=$_useHdr, '
-          'video=${_player.state.videoParams.w}x${_player.state.videoParams.h}',
-    );
-    if (!mounted) return;
-    if (start != HdrOutputStart.started) {
-      await _hdrController.detach();
+    if (attach != HdrAttachResult.attached) {
+      AppLog.warn('播放', 'HDR attach 失败: $attach，回退标准输出');
+      await _fallbackToStandard(
+        'HDR attach $attach',
+        start: _initialStart(),
+        reopen: false,
+      );
       if (mounted) {
-        setState(() {
-          _useHdr = false;
-          _hdrDecided = true;
-        });
         _open(_currentLabel, _currentUrl, start: _initialStart());
       }
       return;
     }
-    setState(() => _hdrDecided = true);
+    _open(_currentLabel, _currentUrl, start: _initialStart());
   }
 
   Duration? _initialStart() {
@@ -4273,8 +4366,8 @@ class _PlayerPageState extends State<PlayerPage> {
     await _setProp('sub-opacity', cfgNum('subtitleOpacity', 1.0).toString());
   }
 
-  // 有声无画看门狗：播放推进但无视频尺寸/无视频输出时，
-  // 先拆 HDR 切标准输出，再关硬解重开，都从当前进度续播。
+  // 有声无画看门狗：播放推进但无视频尺寸/无视频输出/标准纹理
+  // 尺寸为 0 时，先拆 HDR 切标准输出，再关硬解重开，续播进度。
   Future<void> _videoWatchdog() async {
     if (_videoFallbackBusy || _error.isNotEmpty) return;
     final st = _player.state;
@@ -4285,41 +4378,73 @@ class _PlayerPageState extends State<PlayerPage> {
     final w = int.tryParse(_props['width'] ?? '') ?? st.videoParams.w ?? 0;
     final h = int.tryParse(_props['height'] ?? '') ?? st.videoParams.h ?? 0;
     final vo = (_props['current-vo'] ?? '').trim();
-    if (w > 0 && h > 0 && vo.isNotEmpty && vo != 'null') {
+    final rect = _controller?.rect.value;
+    final textureZero =
+        !_useHdr &&
+        _controller != null &&
+        (rect == null || rect.width <= 0 || rect.height <= 0);
+    final frameNum = int.tryParse(_props['estimated-frame-number'] ?? '') ?? -1;
+    if (frameNum > _lastFrameNum) {
+      _lastFrameNum = frameNum;
+      _lastFramePos = st.position;
+      _lastFrameAdvance = DateTime.now();
+    }
+    final frameStalled =
+        frameNum >= 0 &&
+        w > 0 &&
+        h > 0 &&
+        st.position - _lastFramePos >= const Duration(seconds: 3) &&
+        DateTime.now().difference(_lastFrameAdvance) >=
+            const Duration(seconds: 5);
+    if (w > 0 &&
+        h > 0 &&
+        vo.isNotEmpty &&
+        vo != 'null' &&
+        !textureZero &&
+        !frameStalled) {
       if (!_videoLogged) {
         _videoLogged = true;
         AppLog.info(
           '播放',
-          '视频输出正常: ${w}x$h vo=$vo '
-              'codec=${_props['video-format']} hwdec=${_props['hwdec-current']} hdr=$_useHdr',
+          '视频输出正常: ${w}x$h vo=$vo rect=${rect?.width}x${rect?.height} '
+              'codec=${_props['video-format']} hwdec=${_props['hwdec-current']} hdr=$_useHdr frame=$frameNum',
         );
       }
       return;
     }
     if (_videoStage >= 2) return;
-    _videoFallbackBusy = true;
     final pos = st.position;
+    if (_videoStage == 0 && _useHdr) {
+      _videoStage = 1;
+      _toast('画面异常，已切换标准输出');
+      await _fallbackToStandard(
+        '有声无画 w=$w h=$h vo=$vo frame=$frameNum stalled=$frameStalled',
+        start: pos,
+      );
+      return;
+    }
+    _videoStage = 2;
+    _videoFallbackBusy = true;
     try {
-      if (_videoStage == 0 && _useHdr) {
-        _videoStage = 1;
-        AppLog.warn('播放', '有声无画(w=$w h=$h vo=$vo)，拆 HDR 切标准输出续播');
-        await _hdrController.detach();
-        if (!mounted) return;
-        setState(() {
-          _useHdr = false;
-          _hdrDecided = true;
-        });
-        _toast('画面异常，已切换标准输出');
-        _open(_currentLabel, _currentUrl, start: pos, keepStage: true);
+      AppLog.warn(
+        '播放',
+        '仍无画面(w=$w h=$h vo=$vo rect=${rect?.width}x${rect?.height})，'
+            '标准输出+软件解码续播',
+      );
+      if (_useHdr) {
+        // _fallbackToStandard 会占用 _videoFallbackBusy，先释放再调用。
+        _videoFallbackBusy = false;
+        await _fallbackToStandard('有声无画二次回退', start: pos, reopen: false);
+        _videoFallbackBusy = true;
       } else {
-        _videoStage = 2;
-        AppLog.warn('播放', '仍无画面(w=$w h=$h vo=$vo)，关硬解软件解码续播');
-        await _setProp('hwdec', 'no');
-        await _setProp('vid', 'auto');
-        if (!mounted) return;
-        _toast('画面异常，已切换软件解码');
-        _open(_currentLabel, _currentUrl, start: pos, keepStage: true);
+        _ensureStandardController();
       }
+      await _setProp('vo', 'libmpv');
+      await _setProp('hwdec', 'no');
+      await _setProp('vid', 'auto');
+      if (!mounted) return;
+      _toast('画面异常，已切换软件解码');
+      _open(_currentLabel, _currentUrl, start: pos, keepStage: true);
     } finally {
       _videoFallbackBusy = false;
     }
@@ -4342,6 +4467,8 @@ class _PlayerPageState extends State<PlayerPage> {
       'video-params/sig-peak',
       'hwdec-current',
       'current-vo',
+      'vo-configured',
+      'estimated-frame-number',
       'vid',
       'video-format',
     ];
@@ -4402,8 +4529,7 @@ class _PlayerPageState extends State<PlayerPage> {
         bufferSize: 64 * 1024 * 1024,
       ),
     );
-    _controller = VideoController(_player);
-    _hdrController = HdrVideoController(_player);
+    // 控制器由 _startPlayback 按输出模式互斥创建，禁止同时创建。
     _errSub = _player.stream.error.listen((e) {
       if (mounted) {
         setState(() {
@@ -4450,13 +4576,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _epIndex = widget.epIndex;
     _epName = widget.epName;
     _currentLabel = _qualities.isNotEmpty ? _qualities.first.$1 : '原画';
-    _loadPrefs().then((_) {
-      _initHdr().then((_) {
-        if (mounted && !_useHdr) {
-          _open(_currentLabel, _currentUrl, start: _initialStart());
-        }
-      });
-    });
+    _loadPrefs().then((_) => _startPlayback());
     _badgeTimer = Timer.periodic(
       const Duration(seconds: 1),
       (_) => _pollBadges(),
@@ -4487,7 +4607,14 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    _hdrController.detach().whenComplete(() => _player.dispose());
+    _openSession++;
+    final hdr = _hdrController;
+    _hdrController = null;
+    if (hdr != null) {
+      hdr.detach().whenComplete(() => _player.dispose());
+    } else {
+      _player.dispose();
+    }
     super.dispose();
   }
 
@@ -5250,15 +5377,17 @@ class _PlayerPageState extends State<PlayerPage> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              _useHdr
+              _useHdr && _hdrController != null
                   ? HdrVideo(
-                      controller: _hdrController,
+                      controller: _hdrController!,
                       fit: _fitMode == 0
                           ? HdrVideoFit.contain
                           : HdrVideoFit.cover,
                     )
+                  : _controller == null
+                  ? const SizedBox.expand()
                   : Video(
-                      controller: _controller,
+                      controller: _controller!,
                       fit: fit,
                       controls: (_) => const SizedBox.shrink(),
                     ),
