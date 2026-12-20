@@ -50,7 +50,9 @@ class AppLog {
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
   static String sanitize(String s) {
-    var out = s.replaceAllMapped(
+    // fastify 错误栈会把整份蜘蛛源码编码进 data: URI，日志里只留标记
+    var out = s.replaceAll(RegExp('data:[^\\s"\')\\]]+'), 'data:…(已省略)');
+    out = out.replaceAllMapped(
       RegExp(r'https?://[^\s"'
           "'"
           r')\]]+'),
@@ -75,13 +77,14 @@ class AppLog {
     final clean = sanitize(msg.trim());
     if (clean.isEmpty) return;
     final now = DateTime.now();
-    if (entries.isNotEmpty) {
-      final last = entries.last;
-      if (last.cat == cat &&
-          last.msg == clean &&
-          now.difference(last.time) < const Duration(seconds: 5)) {
-        last.repeat++;
-        last.time = now;
+    // 60 秒内同分类同内容合并计数（Node 警告与 INFO 交错出现，
+    // 只比最后一条合并不了，会刷屏）
+    for (var i = entries.length - 1; i >= 0 && i >= entries.length - 200; i--) {
+      final e = entries[i];
+      if (now.difference(e.time) > const Duration(seconds: 60)) break;
+      if (e.cat == cat && e.msg == clean && e.level == level) {
+        e.repeat++;
+        e.time = now;
         revision.value++;
         return;
       }
@@ -141,13 +144,18 @@ class AppLog {
           final m = RegExp(
             r'^\[(\d{2}:\d{2}:\d{2})\]\[(DEBUG|INFO|WARN|ERROR)\]\s?(.*)$',
           ).firstMatch(line);
-          final level = switch (m?.group(2)) {
+          var level = switch (m?.group(2)) {
             'ERROR' => LogLevel.error,
             'WARN' => LogLevel.warn,
             'DEBUG' => LogLevel.debug,
             _ => LogLevel.info,
           };
-          add(level, 'Node', m?.group(3) ?? line);
+          final body = m?.group(3) ?? line;
+          // Node 自身 Warning（ES module 提示等）不是错误，降为 WARN
+          if (body.contains('Warning:') || body.startsWith('(node:')) {
+            level = LogLevel.warn;
+          }
+          add(level, 'Node', body);
         }
       } finally {
         await raf.close();
@@ -543,19 +551,55 @@ class Http {
     }
   }
 
+  // HTTP 状态码错误（如蜘蛛 500）是业务错误，不是连接失败，
+  // 不能触发源服务恢复/重试，否则同一错误请求两遍还误报恢复。
   static bool _isConnFailure(Object e) =>
-      e is SocketException || e is TimeoutException || e is HttpException;
+      e is SocketException ||
+      e is TimeoutException ||
+      (e is HttpException && !e.message.startsWith('HTTP '));
 
   /// 本地请求失败（连接拒绝/超时）时恢复服务后自动重试一次，
   /// 重试地址按新端口重新 normalize。
   static Future<T> _withLocalRetry<T>(
     String url,
-    Future<T> Function(String url) run,
-  ) async {
+    Future<T> Function(String url) run, {
+    bool retryExternal = false,
+  }) async {
     final target = NodeEngine.normalize(url);
     await _ensureLocal(target);
+    // 外部 GET 遇 DNS/连接失败自动重试：刚开 App 时 Surge/网络
+    // 可能还没就绪，Failed host lookup 过几秒就恢复（日志实证）。
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await run(NodeEngine.normalize(url));
+      } catch (e) {
+        if (retryExternal &&
+            !NodeEngine.isLocalUrl(target) &&
+            e is SocketException &&
+            attempt < 2) {
+          final wait = attempt == 0 ? 2 : 4;
+          AppLog.warn(
+            '请求',
+            '网络未就绪，$wait 秒后重试(${attempt + 1}/2): '
+            '${Uri.tryParse(target)?.host ?? target}',
+          );
+          resetClient();
+          await Future<void>.delayed(Duration(seconds: wait));
+          continue;
+        }
+        return await _localRetryOrThrow(url, target, run, e);
+      }
+    }
+  }
+
+  static Future<T> _localRetryOrThrow<T>(
+    String url,
+    String target,
+    Future<T> Function(String url) run,
+    Object e,
+  ) async {
     try {
-      return await run(NodeEngine.normalize(url));
+      throw e;
     } catch (e) {
       if (!NodeEngine.isLocalUrl(target) || !_isConnFailure(e)) {
         AppLog.error('请求', '失败 $target -> $e');
@@ -595,7 +639,7 @@ class Http {
         chunks.addAll(c);
       }
       return chunks;
-    });
+    }, retryExternal: true);
   }
 
   static Future<dynamic> getJson(
@@ -1218,6 +1262,9 @@ class ShellPage extends StatefulWidget {
 
 class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   int _tab = 0;
+  // 页签懒加载：IndexedStack 会一次构建全部页签，TMDB 页在启动时
+  // 就并发发十几个请求抢网络/DNS。没打开过的页签先占位。
+  final Set<String> _visitedTabs = {};
   bool _unlocked = false;
 
   @override
@@ -1271,7 +1318,11 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
       'settings' => Icons.settings_outlined,
       _ => Icons.home,
     };
-    final pages = [for (final id in ids) pageOf(id)];
+    if (_tab < ids.length) _visitedTabs.add(ids[_tab]);
+    final pages = [
+      for (final id in ids)
+        _visitedTabs.contains(id) ? pageOf(id) : const SizedBox.expand(),
+    ];
     final icons = [for (final id in ids) iconOf(id)];
     if (_tab >= pages.length) _tab = pages.length - 1;
     final lockHash = '${appState.cfg['lockHash'] ?? ''}';
@@ -5165,8 +5216,17 @@ class TmdbConfig {
 
 class TmdbApi {
   static final Map<String, dynamic> _cache = {};
+  // 在途请求去重：轮播与分类行常请求同一接口，状态通知重建时
+  // 也不能重复发。失败冷却 20 秒，防 DNS 故障时刷屏重试。
+  static final Map<String, Future<dynamic>> _inflight = {};
+  static final Map<String, DateTime> _failAt = {};
+  static final Map<String, Object> _failErr = {};
   static int get cacheCount => _cache.length;
-  static void clearCache() => _cache.clear();
+  static void clearCache() {
+    _cache.clear();
+    _failAt.clear();
+    _failErr.clear();
+  }
 
   static String get apiBase {
     var p = appState.tmdbConfig.apiProxy.trim();
@@ -5198,13 +5258,34 @@ class TmdbApi {
     ).replace(queryParameters: query).toString();
     final cacheKey = '$path?${Uri(queryParameters: params).query}';
     if (_cache.containsKey(cacheKey)) return _cache[cacheKey];
-    final data = await Http.getJson(url);
-    _cache[cacheKey] = data;
-    final max = appState.tmdbConfig.maxCache;
-    while (_cache.length > max && _cache.isNotEmpty) {
-      _cache.remove(_cache.keys.first);
+    final flying = _inflight[cacheKey];
+    if (flying != null) return flying;
+    final failedAt = _failAt[cacheKey];
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < const Duration(seconds: 20)) {
+      throw _failErr[cacheKey] ?? const HttpException('TMDB 请求失败');
     }
-    return data;
+    final future = () async {
+      try {
+        final data = await Http.getJson(url);
+        _cache[cacheKey] = data;
+        _failAt.remove(cacheKey);
+        _failErr.remove(cacheKey);
+        final max = appState.tmdbConfig.maxCache;
+        while (_cache.length > max && _cache.isNotEmpty) {
+          _cache.remove(_cache.keys.first);
+        }
+        return data;
+      } catch (e) {
+        _failAt[cacheKey] = DateTime.now();
+        _failErr[cacheKey] = e;
+        rethrow;
+      } finally {
+        _inflight.remove(cacheKey);
+      }
+    }();
+    _inflight[cacheKey] = future;
+    return future;
   }
 
   static Future<List<Map<String, dynamic>>> categoryItems(
@@ -5264,7 +5345,9 @@ class _TmdbTabState extends State<TmdbTab> {
   }
 
   void _onState() {
-    if (mounted) setState(() => _generation++);
+    // 只重建界面，不换 FutureBuilder 的 key：状态通知（源加载进度等）
+    // 频繁触发，换 key 会把全部 TMDB 分类重新请求一遍。
+    if (mounted) setState(() {});
   }
 
   String _title(Map<String, dynamic> m) => '${m['title'] ?? m['name'] ?? ''}';

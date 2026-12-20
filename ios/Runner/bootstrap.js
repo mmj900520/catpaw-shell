@@ -208,7 +208,18 @@ process.on('uncaughtException', (e) => {
   console.error('[shell] uncaughtException', e && e.stack || e);
 });
 process.on('unhandledRejection', (e) => {
-  console.error('[shell] unhandledRejection', e && e.stack || e);
+  const stack = String(e && e.stack || e);
+  // iOS NodeMobile 没有 WebAssembly，undici 加载必失败；源包已切换
+  // node-fetch，这个 rejection 无害，降为一行警告别刷 ERROR 栈。
+  if (stack.includes('WebAssembly is not defined') && stack.includes('undici')) {
+    console.warn('[shell] undici 不可用(iOS 无 WebAssembly)，已忽略，请求走 node-fetch');
+    return;
+  }
+  console.error('[shell] unhandledRejection', stack);
+});
+process.on('warning', (w) => {
+  // ES module 提示等 Node 警告每个蜘蛛刷一条，合并成一行警告
+  console.warn('[shell] node warning:', String(w && w.message || w).slice(0, 160));
 });
 
 startBundle().catch((e) => {
