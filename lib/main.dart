@@ -6939,6 +6939,7 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
       body: ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 40),
         children: [
+          _label('TMDB'),
           _card([
             SwitchListTile(
               title: const Text('启用 TMDB'),
@@ -7085,6 +7086,19 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
               for (final s in appState.sites)
                 CheckboxListTile(
                   dense: true,
+                  secondary: cfg.preferredSites.contains(s.key)
+                      ? CircleAvatar(
+                          radius: 11,
+                          backgroundColor: const Color(0xFF2F7CF6),
+                          child: Text(
+                            '${cfg.preferredSites.indexOf(s.key) + 1}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.white,
+                            ),
+                          ),
+                        )
+                      : null,
                   title: Text(s.name),
                   value: cfg.preferredSites.contains(s.key),
                   onChanged: (v) {
@@ -7105,19 +7119,29 @@ class _TmdbSettingsPageState extends State<TmdbSettingsPage> {
           ]),
           _label('展示与匹配'),
           _card([
-            ListTile(
-              title: const Text('海报展示样式'),
-              trailing: SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: '固定', label: Text('固定')),
-                  ButtonSegment(value: '随机', label: Text('随机')),
-                  ButtonSegment(value: '轮播', label: Text('轮播')),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('海报展示样式', style: TextStyle(fontSize: 15)),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: '固定', label: Text('固定')),
+                        ButtonSegment(value: '随机', label: Text('随机')),
+                        ButtonSegment(value: '轮播', label: Text('轮播')),
+                      ],
+                      selected: {cfg.posterStyle},
+                      onSelectionChanged: (v) {
+                        cfg.posterStyle = v.first;
+                        _save();
+                      },
+                    ),
+                  ),
                 ],
-                selected: {cfg.posterStyle},
-                onSelectionChanged: (v) {
-                  cfg.posterStyle = v.first;
-                  _save();
-                },
               ),
             ),
             ListTile(
