@@ -68,7 +68,7 @@ void toast(BuildContext context, String msg) {
 
 // ---------- 通用组件 ----------
 Widget setGroupLabel(String t) => Padding(
-  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+  padding: const EdgeInsets.fromLTRB(16, 10, 16, 5),
   child: Align(
     alignment: Alignment.centerLeft,
     child: Text(t, style: const TextStyle(fontSize: 12, color: Colors.grey)),
@@ -76,7 +76,7 @@ Widget setGroupLabel(String t) => Padding(
 );
 
 Widget setCard(List<Widget> children) => Container(
-  margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+  margin: const EdgeInsets.fromLTRB(12, 0, 12, 4),
   decoration: glassDeco(radius: 16),
   child: Column(children: children),
 );
@@ -91,7 +91,11 @@ Widget setRow(
   Color? titleColor,
 }) {
   return ListTile(
-    leading: Icon(icon, color: const Color(0xFF5EA2FF), size: 21),
+    dense: true,
+    visualDensity: const VisualDensity(horizontal: 0, vertical: -2),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
+    minLeadingWidth: 28,
+    leading: Icon(icon, color: const Color(0xFF5EA2FF), size: 20),
     title: Text(title, style: TextStyle(fontSize: 15, color: titleColor)),
     subtitle: sub.isEmpty
         ? null
@@ -108,6 +112,9 @@ Widget setSwitch(
   ValueChanged<bool> onChanged,
 ) {
   return SwitchListTile(
+    dense: true,
+    visualDensity: const VisualDensity(horizontal: 0, vertical: -2),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
     title: Text(title, style: const TextStyle(fontSize: 15)),
     subtitle: sub.isEmpty
         ? null
@@ -351,8 +358,17 @@ class _SettingsTabState extends State<SettingsTab> {
               setRow(
                 Icons.play_circle_outline,
                 '播放器',
-                '播放内核、画面与显示、字幕、倍速',
+                'MPV 内核、画面与显示、字幕、倍速',
                 () => pushPage(context, const PlayerPrefsPage()),
+              ),
+              setDivider(),
+              setRow(
+                Icons.translate_outlined,
+                'AI 实时翻译',
+                cfgBool('aiTranslateEnabled', false)
+                    ? '已开启 · ${cfgStr('aiModel', 'deepseek-chat')}'
+                    : (cfgStr('aiKey', '').isEmpty ? '未填写 Key' : '已填写 Key，未开启'),
+                () => pushPage(context, const AiTranslatePage()),
               ),
               setDivider(),
               setRow(
@@ -1775,7 +1791,7 @@ Future<void> applyBackupJson(Map<String, dynamic> data) async {
   appState.history = listOf('history');
   appState.favorites = listOf('favorites');
   if (data['sourceUrl'] is String) appState.sourceUrl = data['sourceUrl'];
-  if (data['playerPref'] is String) appState.playerPref = data['playerPref'];
+  appState.playerPref = 'mpv'; // WebView 内核已去除，备份不恢复
   if (data['tmdbConfig'] is Map) {
     appState.tmdbConfig = TmdbConfig.fromJson(
       (data['tmdbConfig'] as Map).cast<String, dynamic>(),
@@ -2300,6 +2316,119 @@ class _TabOrderPageState extends State<TabOrderPage> {
   }
 }
 
+// ============================================================
+// AI 实时翻译（单独一格设置）
+// ============================================================
+class AiTranslatePage extends StatefulWidget {
+  const AiTranslatePage({super.key});
+  @override
+  State<AiTranslatePage> createState() => _AiTranslatePageState();
+}
+
+class _AiTranslatePageState extends State<AiTranslatePage> {
+  Future<void> _set(String k, dynamic v) async {
+    await setCfg(k, v);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('AI 实时翻译')),
+      body: ListView(
+        padding: const EdgeInsets.only(top: 8, bottom: 40),
+        children: [
+          setGroupLabel('AI 实时翻译'),
+          setCard([
+            setSwitch(
+              'AI 实时翻译字幕',
+              cfgStr('aiKey', '').isEmpty
+                  ? '先填下面 Key（DeepSeek/OpenAI 兼容）'
+                  : '内嵌字幕逐句译，外挂字幕批量预译',
+              cfgBool('aiTranslateEnabled', false),
+              (v) {
+                if (v && cfgStr('aiKey', '').isEmpty) {
+                  toast(context, '先填 AI Key 再开启');
+                  return;
+                }
+                _set('aiTranslateEnabled', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.key_outlined,
+              'AI Key',
+              cfgStr('aiKey', '').isEmpty ? '未填写' : '已填写（只存本机）',
+              () async {
+                final v = await askText(
+                  context,
+                  'AI Key',
+                  initial: cfgStr('aiKey', ''),
+                  hint: 'DeepSeek / OpenAI 兼容 Key',
+                  obscure: true,
+                );
+                if (v != null) _set('aiKey', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.link_outlined,
+              '接口地址',
+              cfgStr('aiBaseUrl', 'https://api.deepseek.com/v1'),
+              () async {
+                final v = await askText(
+                  context,
+                  '接口地址（OpenAI 兼容）',
+                  initial: cfgStr('aiBaseUrl', 'https://api.deepseek.com/v1'),
+                  hint: 'https://api.deepseek.com/v1',
+                );
+                if (v != null && v.isNotEmpty) _set('aiBaseUrl', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.model_training_outlined,
+              '模型',
+              cfgStr('aiModel', 'deepseek-chat'),
+              () async {
+                final v = await askText(
+                  context,
+                  '模型 ID',
+                  initial: cfgStr('aiModel', 'deepseek-chat'),
+                  hint: 'deepseek-chat',
+                );
+                if (v != null && v.isNotEmpty) _set('aiModel', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.translate_outlined,
+              '目标语言',
+              cfgStr('aiTargetLang', '简体中文'),
+              () async {
+                final v = await askText(
+                  context,
+                  '目标语言',
+                  initial: cfgStr('aiTargetLang', '简体中文'),
+                  hint: '简体中文',
+                );
+                if (v != null && v.isNotEmpty) _set('aiTargetLang', v);
+              },
+            ),
+            setDivider(),
+            setSwitch(
+              '同时显示原文',
+              '译文上方小字显示原字幕',
+              cfgBool('aiShowOriginal', false),
+              (v) => _set('aiShowOriginal', v),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
 class PlayerPrefsPage extends StatefulWidget {
   const PlayerPrefsPage({super.key});
   @override
@@ -2326,6 +2455,9 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
     VoidCallback inc,
   ) {
     return ListTile(
+      dense: true,
+      visualDensity: const VisualDensity(horizontal: 0, vertical: -2),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
       title: Text(title, style: const TextStyle(fontSize: 15)),
       subtitle: sub.isEmpty
           ? null
@@ -2357,28 +2489,11 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
         children: [
           setGroupLabel('内核与解码'),
           setCard([
-            RadioListTile<String>(
-              title: const Text('播放内核 · MPV 0.42（HDR）'),
-              subtitle: const Text('libmpv 新版内核，推荐'),
-              value: 'mpv',
-              groupValue: appState.playerPref,
-              onChanged: (v) async {
-                appState.playerPref = v!;
-                await appState.savePref('playerPref', v);
-                setState(() {});
-              },
-            ),
-            setDivider(),
-            RadioListTile<String>(
-              title: const Text('播放内核 · WebView 嗅探'),
-              subtitle: const Text('解析类站源兜底'),
-              value: 'webview',
-              groupValue: appState.playerPref,
-              onChanged: (v) async {
-                appState.playerPref = v!;
-                await appState.savePref('playerPref', v);
-                setState(() {});
-              },
+            setRow(
+              Icons.play_circle_filled_outlined,
+              '播放内核 · MPV 0.42（HDR）',
+              'libmpv 新版内核',
+              null,
             ),
             setDivider(),
             setSwitch(
@@ -2553,91 +2668,6 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
                 'subtitleOpacity',
                 (cfgNum('subtitleOpacity', 1.0) + 0.1).clamp(0.2, 1.0),
               ),
-            ),
-          ]),
-          setGroupLabel('AI 实时翻译'),
-          setCard([
-            setSwitch(
-              'AI 实时翻译字幕',
-              cfgStr('aiKey', '').isEmpty
-                  ? '先填下面 Key（DeepSeek/OpenAI 兼容）'
-                  : '内嵌字幕逐句译，外挂字幕批量预译',
-              cfgBool('aiTranslateEnabled', false),
-              (v) {
-                if (v && cfgStr('aiKey', '').isEmpty) {
-                  toast(context, '先填 AI Key 再开启');
-                  return;
-                }
-                _set('aiTranslateEnabled', v);
-              },
-            ),
-            setDivider(),
-            setRow(
-              Icons.key_outlined,
-              'AI Key',
-              cfgStr('aiKey', '').isEmpty ? '未填写' : '已填写（只存本机）',
-              () async {
-                final v = await askText(
-                  context,
-                  'AI Key',
-                  initial: cfgStr('aiKey', ''),
-                  hint: 'DeepSeek / OpenAI 兼容 Key',
-                  obscure: true,
-                );
-                if (v != null) _set('aiKey', v);
-              },
-            ),
-            setDivider(),
-            setRow(
-              Icons.link_outlined,
-              '接口地址',
-              cfgStr('aiBaseUrl', 'https://api.deepseek.com/v1'),
-              () async {
-                final v = await askText(
-                  context,
-                  '接口地址（OpenAI 兼容）',
-                  initial: cfgStr('aiBaseUrl', 'https://api.deepseek.com/v1'),
-                  hint: 'https://api.deepseek.com/v1',
-                );
-                if (v != null && v.isNotEmpty) _set('aiBaseUrl', v);
-              },
-            ),
-            setDivider(),
-            setRow(
-              Icons.model_training_outlined,
-              '模型',
-              cfgStr('aiModel', 'deepseek-chat'),
-              () async {
-                final v = await askText(
-                  context,
-                  '模型 ID',
-                  initial: cfgStr('aiModel', 'deepseek-chat'),
-                  hint: 'deepseek-chat',
-                );
-                if (v != null && v.isNotEmpty) _set('aiModel', v);
-              },
-            ),
-            setDivider(),
-            setRow(
-              Icons.translate_outlined,
-              '目标语言',
-              cfgStr('aiTargetLang', '简体中文'),
-              () async {
-                final v = await askText(
-                  context,
-                  '目标语言',
-                  initial: cfgStr('aiTargetLang', '简体中文'),
-                  hint: '简体中文',
-                );
-                if (v != null && v.isNotEmpty) _set('aiTargetLang', v);
-              },
-            ),
-            setDivider(),
-            setSwitch(
-              '同时显示原文',
-              '译文上方小字显示原字幕',
-              cfgBool('aiShowOriginal', false),
-              (v) => _set('aiShowOriginal', v),
             ),
           ]),
           setGroupLabel('操控与倍速'),

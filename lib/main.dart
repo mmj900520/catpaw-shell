@@ -1176,7 +1176,7 @@ class AppState extends ChangeNotifier {
   String sourceUrl = kDefaultSourceUrl;
   String tmdbKey = kDefaultTmdbKey;
   TmdbConfig tmdbConfig = TmdbConfig();
-  String playerPref = 'mpv'; // mpv | webview
+  String playerPref = 'mpv'; // 只留 MPV 内核
   List<Map<String, dynamic>> history = [];
   List<Map<String, dynamic>> favorites = [];
   List<Map<String, dynamic>> tracking = [];
@@ -1283,7 +1283,7 @@ class AppState extends ChangeNotifier {
         );
       } catch (_) {}
     }
-    playerPref = p.getString('playerPref') ?? 'mpv';
+    playerPref = 'mpv'; // WebView 内核已去除，旧偏好一律迁移 MPV
     history = _decodeList(p.getString('history'));
     favorites = _decodeList(p.getString('favorites'));
     tracking = _decodeList(p.getString('tracking'));
@@ -2904,7 +2904,7 @@ class _DetailPageState extends State<DetailPage> {
         url.contains('.mp4') ||
         url.contains('.mkv') ||
         parse == 0;
-    if (appState.playerPref == 'webview' || parse == 1 && !direct) {
+    if (parse == 1 && !direct) {
       return PlaySource(
         url: url,
         qualities: qualities,
@@ -5552,7 +5552,7 @@ class _PlayerPageState extends State<PlayerPage> {
                         label: Text(_aiOn ? 'AI翻译 开' : 'AI翻译 关'),
                         onPressed: () async {
                           if (!_aiOn && !AiTranslator.configured) {
-                            _toast('先去 设置→播放器→AI翻译 填 DeepSeek/OpenAI Key');
+                            _toast('先去 设置→AI 实时翻译 填 DeepSeek/OpenAI Key');
                             return;
                           }
                           final v = !_aiOn;
@@ -6260,7 +6260,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   right: 0,
                   bottom: 0,
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
+                    padding: const EdgeInsets.fromLTRB(14, 16, 14, 8),
                     decoration: const BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.bottomCenter,
@@ -6275,36 +6275,20 @@ class _PlayerPageState extends State<PlayerPage> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            // 左下角片名 + 集名
+                            // 左下角只显示片名
                             Flexible(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    widget.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  if (_epName.isNotEmpty)
-                                    Text(
-                                      _epName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.white70,
-                                      ),
-                                    ),
-                                ],
+                              child: Text(
+                                widget.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
-                            const SizedBox(width: 16),
+                            const SizedBox(width: 8),
                             // 右下角片源徽章
                             if (_badges.isNotEmpty)
                               ConstrainedBox(
@@ -6318,8 +6302,8 @@ class _PlayerPageState extends State<PlayerPage> {
                                   children: [
                                     Wrap(
                                       alignment: WrapAlignment.end,
-                                      spacing: 6,
-                                      runSpacing: 4,
+                                      spacing: 4,
+                                      runSpacing: 3,
                                       children: [
                                         for (final b in _badges.where(
                                           (b) =>
@@ -6330,11 +6314,11 @@ class _PlayerPageState extends State<PlayerPage> {
                                           _badgeChip(b),
                                       ],
                                     ),
-                                    const SizedBox(height: 4),
+                                    const SizedBox(height: 3),
                                     Wrap(
                                       alignment: WrapAlignment.end,
-                                      spacing: 6,
-                                      runSpacing: 4,
+                                      spacing: 4,
+                                      runSpacing: 3,
                                       children: [
                                         for (final b in _badges.where(
                                           (b) =>
