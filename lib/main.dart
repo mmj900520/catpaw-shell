@@ -3205,7 +3205,7 @@ class _DetailPageState extends State<DetailPage> {
                                   '${c['name'] ?? ''}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11),
+                                  style: const TextStyle(fontSize: 11, color: Colors.white),
                                 ),
                                 Text(
                                   '${c['character'] ?? ''}',
@@ -3417,8 +3417,8 @@ class _PlayerPageState extends State<PlayerPage> {
   void _armHide() {
     _hideTimer?.cancel();
     if (_locked) return;
-    _hideTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _show = false);
+    _hideTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _error.isEmpty) setState(() => _show = false);
     });
   }
 
@@ -3583,7 +3583,12 @@ class _PlayerPageState extends State<PlayerPage> {
     _controller = VideoController(_player);
     _hdrController = HdrVideoController(_player);
     _errSub = _player.stream.error.listen((e) {
-      if (mounted) setState(() => _error = e);
+      if (mounted) {
+        setState(() {
+          _error = e;
+          if (e.isNotEmpty) _show = true;
+        });
+      }
       if (e.isNotEmpty) {
         AppLog.error('播放', 'MPV 错误「${widget.title} ${widget.epName}」: $e');
         _maybeAutoSwitch('播放出错');
@@ -4262,7 +4267,7 @@ class _PlayerPageState extends State<PlayerPage> {
           color: active ? const Color(0xFF2F7CF6) : Colors.black45,
           borderRadius: BorderRadius.circular(16),
         ),
-        child: Text(label, style: const TextStyle(fontSize: 12)),
+        child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.white)),
       ),
     );
   }
@@ -4280,6 +4285,7 @@ class _PlayerPageState extends State<PlayerPage> {
         fontSize: 10,
         fontWeight: FontWeight.w600,
         letterSpacing: 0.4,
+        color: Colors.white,
       ),
     ),
   );
@@ -4291,9 +4297,19 @@ class _PlayerPageState extends State<PlayerPage> {
       2 => BoxFit.fill,
       _ => BoxFit.contain,
     };
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: GestureDetector(
+    // 播放器恒深色：浅色/跟随系统主题下文字图标会变黑，
+    // 在黑底视频上等于界面全没了（包括返回键）。
+    return Theme(
+      data: ThemeData.dark(useMaterial3: true).copyWith(
+        scaffoldBackgroundColor: Colors.black,
+        iconTheme: const IconThemeData(color: Colors.white),
+        textTheme: ThemeData.dark(useMaterial3: true)
+            .textTheme
+            .apply(bodyColor: Colors.white, displayColor: Colors.white),
+      ),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
           if (_locked) return;
@@ -4421,6 +4437,19 @@ class _PlayerPageState extends State<PlayerPage> {
                     fit: fit,
                     controls: (_) => const SizedBox.shrink(),
                   ),
+            // 手势层盖在原生视频层之上：平台视图可能吞掉点按，
+            // 控件自动隐藏后点不回来。translucent 不挡外层
+            // 拖动/双击/长按手势竞争。
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () {
+                  if (_locked) return;
+                  setState(() => _show = !_show);
+                  if (_show) _armHide();
+                },
+              ),
+            ),
             if (_hud.isNotEmpty)
               Center(
                 child: Container(
@@ -4435,9 +4464,9 @@ class _PlayerPageState extends State<PlayerPage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(_hudIcon, size: 26),
+                      Icon(_hudIcon, size: 26, color: Colors.white),
                       const SizedBox(height: 6),
-                      Text(_hud, style: const TextStyle(fontSize: 13)),
+                      Text(_hud, style: const TextStyle(fontSize: 13, color: Colors.white)),
                       if (_hudValue != null) ...[
                         const SizedBox(height: 8),
                         SizedBox(
@@ -4482,7 +4511,7 @@ class _PlayerPageState extends State<PlayerPage> {
                           speed > 0
                               ? '${(speed / 1024).toStringAsFixed(1)} KB/s'
                               : '加载中…',
-                          style: const TextStyle(fontSize: 12),
+                          style: const TextStyle(fontSize: 12, color: Colors.white),
                         ),
                       ],
                     ),
@@ -4500,6 +4529,19 @@ class _PlayerPageState extends State<PlayerPage> {
                     _show = true;
                   });
                 }),
+              ),
+            if (!_show && !_locked)
+              Positioned(
+                top: 8,
+                left: 8,
+                child: IconButton(
+                  icon: const Icon(Icons.arrow_back_ios_new, size: 20),
+                  color: Colors.white,
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black38,
+                  ),
+                  onPressed: () => Navigator.pop(context),
+                ),
               ),
             if (_show && !_locked) ...[
               // 顶栏
@@ -4520,6 +4562,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     children: [
                       IconButton(
                         icon: const Icon(Icons.arrow_back_ios_new, size: 20),
+                        color: Colors.white,
                         onPressed: () => Navigator.pop(context),
                       ),
                       Flexible(
@@ -4538,7 +4581,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                 : '${widget.title} · $_epName',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13),
+                            style: const TextStyle(fontSize: 13, color: Colors.white),
                           ),
                         ),
                       ),
@@ -4643,6 +4686,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                   style: const TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w600,
+                                    color: Colors.white,
                                   ),
                                 ),
                                 if (_epName.isNotEmpty)
@@ -4717,7 +4761,7 @@ class _PlayerPageState extends State<PlayerPage> {
                             children: [
                               Text(
                                 _fmt(pos),
-                                style: const TextStyle(fontSize: 11),
+                                style: const TextStyle(fontSize: 11, color: Colors.white),
                               ),
                               Expanded(
                                 child: SliderTheme(
@@ -4757,7 +4801,7 @@ class _PlayerPageState extends State<PlayerPage> {
                               ),
                               Text(
                                 dur > pos ? '-${_fmt(dur - pos)}' : _fmt(dur),
-                                style: const TextStyle(fontSize: 11),
+                                style: const TextStyle(fontSize: 11, color: Colors.white),
                               ),
                             ],
                           );
@@ -4769,6 +4813,7 @@ class _PlayerPageState extends State<PlayerPage> {
                             stream: _player.stream.playing,
                             initialData: _player.state.playing,
                             builder: (_, snap) => IconButton(
+                              color: Colors.white,
                               iconSize: 30,
                               icon: Icon(
                                 snap.data == true
@@ -4782,6 +4827,7 @@ class _PlayerPageState extends State<PlayerPage> {
                             ),
                           ),
                           IconButton(
+                            color: Colors.white,
                             tooltip: '上一集',
                             icon: const Icon(Icons.skip_previous),
                             onPressed: _epIndex > 0
@@ -4789,6 +4835,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                 : null,
                           ),
                           IconButton(
+                            color: Colors.white,
                             tooltip: '下一集',
                             icon: const Icon(Icons.skip_next),
                             onPressed: _epIndex + 1 < _eps.length
@@ -4890,6 +4937,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ),
           ],
+          ),
         ),
       ),
     );
@@ -6902,7 +6950,7 @@ class _TrackingTabState extends State<TrackingTab> {
                             ),
                             child: Text(
                               '+$newEps 新集',
-                              style: const TextStyle(fontSize: 11),
+                              style: const TextStyle(fontSize: 11, color: Colors.white),
                             ),
                           ),
                         IconButton(
