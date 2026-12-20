@@ -23,6 +23,10 @@ part 'settings_pages.dart';
 // ============================================================
 enum LogLevel { debug, info, warn, error }
 
+class _SkipUpdateCheck implements Exception {
+  const _SkipUpdateCheck();
+}
+
 class LogEntry {
   LogEntry(this.time, this.level, this.cat, this.msg);
   DateTime time;
@@ -77,6 +81,7 @@ class AppLog {
   }
 
   static void add(LogLevel level, String cat, String msg) {
+    if (appState.cfg['logEnabled'] == false) return;
     final clean = sanitize(msg.trim());
     if (clean.isEmpty) return;
     final now = DateTime.now();
@@ -947,7 +952,12 @@ class NodeEngine {
 
 class Http {
   static HttpClient _newClient() => HttpClient()
-    ..connectionTimeout = const Duration(seconds: 15)
+    ..connectionTimeout = Duration(
+      seconds: (appState.cfg['serviceTimeoutSec'] as num?)?.toInt() ?? 15,
+    )
+    ..badCertificateCallback = (cert, host, port) {
+      return appState.cfg['ignoreSsl'] == true;
+    }
     ..idleTimeout = const Duration(seconds: 5)
     // 本地服务和源包下载都不走系统代理（Surge TUN 仍生效）；
     // 否则 127.0.0.1 请求可能被转到代理端口报 Connection refused。
@@ -1620,9 +1630,22 @@ class AppState extends ChangeNotifier {
       final indexFile = File('${bundleDir.path}/index.js');
       final configFile = File('${bundleDir.path}/index.config.js');
 
-      setStatus('检查源更新…');
+      // 启动订阅更新时机：每次启动 / 每天一次 / 仅手动（已有包时跳过检查）
+      final timing = '${cfg['updateTiming'] ?? 'startup'}';
+      final lastCheck = (cfg['lastUpdateCheck'] as num?)?.toInt() ?? 0;
+      final skipCheck =
+          await indexFile.exists() &&
+          (timing == 'manual' ||
+              cfg['autoCheckUpdate'] == false ||
+              (timing == 'daily' &&
+                  DateTime.now().millisecondsSinceEpoch - lastCheck <
+                      24 * 3600 * 1000));
+      setStatus(skipCheck ? '使用本地源包…' : '检查源更新…');
       var downloaded = false;
       try {
+        if (skipCheck) throw const _SkipUpdateCheck();
+        cfg['lastUpdateCheck'] = DateTime.now().millisecondsSinceEpoch;
+        await saveCfg();
         final md5Text = utf8
             .decode(await Http.getBytes(sourceUrl))
             .trim()
@@ -1663,6 +1686,8 @@ class AppState extends ChangeNotifier {
             }
           }
         }
+      } on _SkipUpdateCheck {
+        AppLog.info('服务', '按更新时机设置跳过检查，使用本地源包');
       } catch (e) {
         if (!await indexFile.exists()) rethrow;
         AppLog.warn('服务', '源包更新失败，用本地缓存: $e');

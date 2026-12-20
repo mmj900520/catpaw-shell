@@ -113,7 +113,10 @@ Widget setSwitch(
         ? null
         : Text(sub, style: const TextStyle(fontSize: 12, color: Colors.grey)),
     value: value,
-    onChanged: onChanged,
+    onChanged: (v) {
+      if (cfgBool('haptic', true)) HapticFeedback.selectionClick();
+      onChanged(v);
+    },
   );
 }
 
@@ -2675,10 +2678,7 @@ class _ThemePageState extends State<ThemePage> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(14),
                               gradient: LinearGradient(
-                                colors: [
-                                  Color(p.darkSurface),
-                                  Color(p.accent),
-                                ],
+                                colors: [Color(p.darkSurface), Color(p.accent)],
                               ),
                               border: Border.all(
                                 color: currentPreset().id == p.id
@@ -2780,24 +2780,82 @@ class FeaturePage extends StatefulWidget {
 }
 
 class _FeaturePageState extends State<FeaturePage> {
-  Future<void> _set(String k, bool v) async {
+  Future<void> _set(String k, dynamic v) async {
     await setCfg(k, v);
+    if (k == 'ignoreSsl' || k == 'serviceTimeoutSec') Http.resetClient();
     setState(() {});
+  }
+
+  Future<void> _exportLog() async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final now = DateTime.now();
+      String two(int n) => n.toString().padLeft(2, '0');
+      final f = File(
+        '${dir.path}/xiaodan-log-${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}${two(now.second)}.txt',
+      );
+      await f.writeAsString(
+        '小蛋运行日志 导出于 $now\n状态: ${appState.status} / 站源 ${appState.sites.length}\n'
+        '----------------------------------------\n${AppLog.dump()}\n',
+        flush: true,
+      );
+      final ok = await const MethodChannel('catpaw/node')
+          .invokeMethod<bool>('shareFile', {'path': f.path});
+      if (ok != true && mounted) {
+        await Clipboard.setData(ClipboardData(text: AppLog.dump()));
+        if (mounted) toast(context, '已复制日志');
+      }
+    } catch (e) {
+      if (mounted) toast(context, '导出失败：$e');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final timing = cfgStr('updateTiming', 'startup');
+    const timingNames = {'startup': '每次启动', 'daily': '每天一次', 'manual': '仅手动'};
     return Scaffold(
       appBar: AppBar(title: const Text('功能设置')),
       body: ListView(
-        padding: const EdgeInsets.only(top: 12, bottom: 40),
+        padding: const EdgeInsets.only(top: 4, bottom: 40),
         children: [
+          setGroupLabel('通用'),
           setCard([
             setSwitch(
-              '启动自动检查订阅更新',
-              '打开 App 时检查源包 MD5',
-              cfgBool('autoCheckUpdate', true),
-              (v) => _set('autoCheckUpdate', v),
+              '触感反馈',
+              '切换页签与开关时轻震',
+              cfgBool('haptic', true),
+              (v) => _set('haptic', v),
+            ),
+            setDivider(),
+            setRow(
+              Icons.update,
+              '启动订阅更新时机',
+              timingNames[timing] ?? '每次启动',
+              () async {
+                final picked = await showModalBottomSheet<String>(
+                  context: context,
+                  builder: (ctx) => SafeArea(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final e in timingNames.entries)
+                          ListTile(
+                            title: Text(e.value),
+                            trailing: timing == e.key
+                                ? const Icon(
+                                    Icons.check,
+                                    color: Color(0xFF2F7CF6),
+                                  )
+                                : null,
+                            onTap: () => Navigator.pop(ctx, e.key),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+                if (picked != null) await _set('updateTiming', picked);
+              },
             ),
             setDivider(),
             setSwitch(
@@ -2805,6 +2863,31 @@ class _FeaturePageState extends State<FeaturePage> {
               '关闭后不再写入媒体库历史',
               cfgBool('recordHistory', true),
               (v) => _set('recordHistory', v),
+            ),
+            setDivider(),
+            setSwitch(
+              '图片省流量',
+              '海报使用低清图',
+              cfgBool('imageSaver', false),
+              (v) => _set('imageSaver', v),
+            ),
+          ]),
+          setGroupLabel('CatPaw 服务'),
+          setCard([
+            setSlider(
+              '服务超时',
+              cfgInt('serviceTimeoutSec', 15).toDouble(),
+              5,
+              60,
+              '${cfgInt('serviceTimeoutSec', 15)} 秒',
+              (v) => _set('serviceTimeoutSec', v.round()),
+            ),
+            setDivider(),
+            setSwitch(
+              '忽略 SSL 证书错误',
+              '证书过期/自签的源站也能请求（有安全风险）',
+              cfgBool('ignoreSsl', false),
+              (v) => _set('ignoreSsl', v),
             ),
             setDivider(),
             setSwitch(
@@ -2816,17 +2899,36 @@ class _FeaturePageState extends State<FeaturePage> {
             setDivider(),
             setSwitch(
               '直播坏台自动跳过',
-              '播放失败自动切下一频道（后续接入）',
+              '播放失败自动切下一频道',
               cfgBool('liveSkipBad', false),
               (v) => _set('liveSkipBad', v),
             ),
-            setDivider(),
+          ]),
+          setGroupLabel('日志'),
+          setCard([
             setSwitch(
-              '图片省流量',
-              '海报使用低清图',
-              cfgBool('imageSaver', false),
-              (v) => _set('imageSaver', v),
+              '日志记录',
+              '记录运行日志，查 BUG 用',
+              cfgBool('logEnabled', true),
+              (v) => _set('logEnabled', v),
             ),
+            setDivider(),
+            setRow(
+              Icons.article_outlined,
+              '查看运行日志',
+              '共 ${AppLog.entries.length} 条',
+              () => pushPage(context, const LogPage()),
+            ),
+            setDivider(),
+            setRow(Icons.ios_share, '导出日志', '分享 .txt 日志文件', _exportLog),
+            setDivider(),
+            setRow(Icons.delete_outline, '清空日志', '', () async {
+              if (await askConfirm(context, '清空日志', '确定清空全部运行日志？')) {
+                AppLog.clear();
+                setState(() {});
+                if (context.mounted) toast(context, '日志已清空');
+              }
+            }, titleColor: Colors.redAccent),
           ]),
         ],
       ),
@@ -3342,9 +3444,8 @@ class _LogPageState extends State<LogPage> {
         '----------------------------------------\n${AppLog.dump(list)}\n',
         flush: true,
       );
-      final ok = await const MethodChannel(
-        'catpaw/node',
-      ).invokeMethod<bool>('shareFile', {'path': f.path});
+      final ok = await const MethodChannel('catpaw/node')
+          .invokeMethod<bool>('shareFile', {'path': f.path});
       if (ok != true) await _copy(list);
     } catch (e) {
       AppLog.error('服务', '导出日志失败: $e');
@@ -3358,9 +3459,7 @@ class _LogPageState extends State<LogPage> {
     final errCount = AppLog.entries
         .where((e) => e.level == LogLevel.error)
         .length;
-    final newWhilePaused = _paused
-        ? AppLog.revision.value - _seenRevision
-        : 0;
+    final newWhilePaused = _paused ? AppLog.revision.value - _seenRevision : 0;
     return Scaffold(
       appBar: AppBar(
         title: Text('运行日志 (${list.length}/${AppLog.entries.length})'),
