@@ -1731,7 +1731,9 @@ Future<Map<String, dynamic>> buildBackupJson() async {
   final cfg = Map<String, dynamic>.from(appState.cfg)
     ..remove('lockHash')
     ..remove('webdavPass')
-    ..remove('danmakuToken');
+    ..remove('danmakuToken')
+    ..remove('aiKey')
+    ..remove('assrtToken');
   return {
     'app': 'xiaodan-shell',
     'version': 1,
@@ -1758,9 +1760,13 @@ Future<void> applyBackupJson(Map<String, dynamic> data) async {
   if (data['cfg'] is Map) {
     final keepLock = appState.cfg['lockHash'];
     final keepPass = appState.cfg['webdavPass'];
+    final keepAiKey = appState.cfg['aiKey'];
+    final keepAssrt = appState.cfg['assrtToken'];
     appState.cfg = (data['cfg'] as Map).cast<String, dynamic>();
     if (keepLock != null) appState.cfg['lockHash'] = keepLock;
     if (keepPass != null) appState.cfg['webdavPass'] = keepPass;
+    if (keepAiKey != null) appState.cfg['aiKey'] = keepAiKey;
+    if (keepAssrt != null) appState.cfg['assrtToken'] = keepAssrt;
     await appState.saveCfg();
   }
   appState.subscriptions = listOf('subscriptions');
@@ -2426,6 +2432,59 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
               cfgBool('showTotalTime', false),
               (v) => _set('showTotalTime', v),
             ),
+            setDivider(),
+            setSwitch(
+              '起播格式标签',
+              '画面就绪时显示 HDR/杜比视界/Atmos 等大标签',
+              cfgBool('showFormatTag', true),
+              (v) => _set('showFormatTag', v),
+            ),
+            setDivider(),
+            setRow(
+              Icons.hdr_on_outlined,
+              'HDR→SDR 映射',
+              ['自然', '明亮', '更亮', '原始'][cfgInt('hdrToneMode', 0).clamp(0, 3)],
+              () async {
+                final names = ['自然', '明亮', '更亮', '原始'];
+                final v = await showDialog<int>(
+                  context: context,
+                  builder: (ctx) => SimpleDialog(
+                    title: const Text('HDR→SDR 映射'),
+                    children: [
+                      for (var i = 0; i < names.length; i++)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(ctx, i),
+                          child: Text(names[i]),
+                        ),
+                    ],
+                  ),
+                );
+                if (v != null) _set('hdrToneMode', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.high_quality_outlined,
+              '画质档位',
+              ['流畅', '均衡', '画质'][cfgInt('qualityProfile', 1).clamp(0, 2)],
+              () async {
+                final names = ['流畅', '均衡', '画质'];
+                final v = await showDialog<int>(
+                  context: context,
+                  builder: (ctx) => SimpleDialog(
+                    title: const Text('画质档位'),
+                    children: [
+                      for (var i = 0; i < names.length; i++)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(ctx, i),
+                          child: Text(names[i]),
+                        ),
+                    ],
+                  ),
+                );
+                if (v != null) _set('qualityProfile', v);
+              },
+            ),
           ]),
           setGroupLabel('字幕'),
           setCard([
@@ -2443,6 +2502,45 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
               ),
             ),
             setDivider(),
+            setSwitch(
+              '智能选字幕轨',
+              '自动选简中优先（简中>中文>繁中>英文），手选后不覆盖',
+              cfgBool('smartSubtitle', true),
+              (v) => _set('smartSubtitle', v),
+            ),
+            setDivider(),
+            _stepper(
+              '字幕时间偏移',
+              '字幕快了调负、慢了调正',
+              '${cfgNum('subtitleDelay', 0).toStringAsFixed(1)} 秒',
+              () => _set(
+                'subtitleDelay',
+                (cfgNum('subtitleDelay', 0) - 0.5).clamp(-30.0, 30.0),
+              ),
+              () => _set(
+                'subtitleDelay',
+                (cfgNum('subtitleDelay', 0) + 0.5).clamp(-30.0, 30.0),
+              ),
+            ),
+            setDivider(),
+            setRow(
+              Icons.key_outlined,
+              'Assrt Token',
+              cfgStr('assrtToken', '').isEmpty
+                  ? '未填写（Assrt 源跳过，迅雷/字幕猫照常）'
+                  : '已填写',
+              () async {
+                final v = await askText(
+                  context,
+                  'Assrt Token',
+                  initial: cfgStr('assrtToken', ''),
+                  hint: 'assrt.net 用户面板的 API Token',
+                  obscure: true,
+                );
+                if (v != null) _set('assrtToken', v);
+              },
+            ),
+            setDivider(),
             _stepper(
               '字幕透明度',
               '默认 100%',
@@ -2455,6 +2553,91 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
                 'subtitleOpacity',
                 (cfgNum('subtitleOpacity', 1.0) + 0.1).clamp(0.2, 1.0),
               ),
+            ),
+          ]),
+          setGroupLabel('AI 实时翻译'),
+          setCard([
+            setSwitch(
+              'AI 实时翻译字幕',
+              cfgStr('aiKey', '').isEmpty
+                  ? '先填下面 Key（DeepSeek/OpenAI 兼容）'
+                  : '内嵌字幕逐句译，外挂字幕批量预译',
+              cfgBool('aiTranslateEnabled', false),
+              (v) {
+                if (v && cfgStr('aiKey', '').isEmpty) {
+                  toast(context, '先填 AI Key 再开启');
+                  return;
+                }
+                _set('aiTranslateEnabled', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.key_outlined,
+              'AI Key',
+              cfgStr('aiKey', '').isEmpty ? '未填写' : '已填写（只存本机）',
+              () async {
+                final v = await askText(
+                  context,
+                  'AI Key',
+                  initial: cfgStr('aiKey', ''),
+                  hint: 'DeepSeek / OpenAI 兼容 Key',
+                  obscure: true,
+                );
+                if (v != null) _set('aiKey', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.link_outlined,
+              '接口地址',
+              cfgStr('aiBaseUrl', 'https://api.deepseek.com/v1'),
+              () async {
+                final v = await askText(
+                  context,
+                  '接口地址（OpenAI 兼容）',
+                  initial: cfgStr('aiBaseUrl', 'https://api.deepseek.com/v1'),
+                  hint: 'https://api.deepseek.com/v1',
+                );
+                if (v != null && v.isNotEmpty) _set('aiBaseUrl', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.model_training_outlined,
+              '模型',
+              cfgStr('aiModel', 'deepseek-chat'),
+              () async {
+                final v = await askText(
+                  context,
+                  '模型 ID',
+                  initial: cfgStr('aiModel', 'deepseek-chat'),
+                  hint: 'deepseek-chat',
+                );
+                if (v != null && v.isNotEmpty) _set('aiModel', v);
+              },
+            ),
+            setDivider(),
+            setRow(
+              Icons.translate_outlined,
+              '目标语言',
+              cfgStr('aiTargetLang', '简体中文'),
+              () async {
+                final v = await askText(
+                  context,
+                  '目标语言',
+                  initial: cfgStr('aiTargetLang', '简体中文'),
+                  hint: '简体中文',
+                );
+                if (v != null && v.isNotEmpty) _set('aiTargetLang', v);
+              },
+            ),
+            setDivider(),
+            setSwitch(
+              '同时显示原文',
+              '译文上方小字显示原字幕',
+              cfgBool('aiShowOriginal', false),
+              (v) => _set('aiShowOriginal', v),
             ),
           ]),
           setGroupLabel('操控与倍速'),

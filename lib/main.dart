@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 part 'settings_pages.dart';
+part 'subtitle_ai.dart';
 
 // ============================================================
 // 运行实时日志（查 BUG 用）：结构化条目 + 环形上限，防爆内存。
@@ -4109,6 +4110,21 @@ class _PlayerPageState extends State<PlayerPage> {
   double _rate = 1.0;
   Timer? _hideTimer;
   Timer? _badgeTimer;
+  Timer? _subTimer;
+  Timer? _formatTagTimer;
+  bool _formatTagShown = false;
+  bool _formatTagVisible = false;
+  List<(String, Color)> _formatTags = const [];
+  int _hdrToneMode = 0;
+  int _qualityProfile = 1;
+  double _subDelay = 0;
+  bool _subUserPicked = false;
+  String _tracksSig = '';
+  List<SubtitleCue> _extCues = const [];
+  String _aiOriginal = '';
+  String _aiTranslated = '';
+  bool _aiBusy = false;
+  int _aiPrefetchAt = -1;
   Timer? _clockTimer;
   StreamSubscription<String>? _errSub;
   final Map<String, String> _props = {};
@@ -4205,6 +4221,11 @@ class _PlayerPageState extends State<PlayerPage> {
     final session = ++_openSession;
     _openedAt = DateTime.now();
     _videoLogged = false;
+    _formatTagShown = false;
+    _formatTagVisible = false;
+    _aiOriginal = '';
+    _aiTranslated = '';
+    _aiPrefetchAt = -1;
     _lastFrameNum = -1;
     _lastFramePos = Duration.zero;
     _lastFrameAdvance = DateTime.now();
@@ -4365,6 +4386,12 @@ class _PlayerPageState extends State<PlayerPage> {
     // 字幕大小/透明度落到 MPV 属性
     await _setProp('sub-scale', cfgNum('subtitleScale', 1.0).toString());
     await _setProp('sub-opacity', cfgNum('subtitleOpacity', 1.0).toString());
+    _hdrToneMode = cfgInt('hdrToneMode', 0).clamp(0, 3);
+    _qualityProfile = cfgInt('qualityProfile', 1).clamp(0, 2);
+    _subDelay = cfgNum('subtitleDelay', 0);
+    await _applyHdrTone();
+    await _applyQualityProfile();
+    await _setProp('sub-delay', _subDelay.toString());
   }
 
   // 有声无画看门狗：播放推进但无视频尺寸/无视频输出/标准纹理
@@ -4451,6 +4478,384 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
+  // ---------- 起播格式大标签 / HDR 映射 / 画质档位 ----------
+  void _maybeShowFormatTag() {
+    if (_formatTagShown || !cfgBool('showFormatTag', true)) return;
+    final st = _player.state;
+    final w = int.tryParse(_props['width'] ?? '') ?? st.videoParams.w ?? 0;
+    if (w <= 0 || !st.playing) return;
+    final name = '${widget.title} $_epName $_currentLabel'.toLowerCase();
+    final prim = (_props['video-params/primaries'] ?? '').toLowerCase();
+    final gamma = (_props['video-params/gamma'] ?? '').toLowerCase();
+    final sig = double.tryParse(_props['video-params/sig-peak'] ?? '') ?? 0;
+    final isHdr =
+        prim.contains('2020') || gamma == 'pq' || gamma == 'hlg' || sig > 1.01;
+    final tags = <(String, Color)>[];
+    if (name.contains('dolby vision') ||
+        name.contains('dovi') ||
+        RegExp(r'\bdv\b').hasMatch(name)) {
+      tags.add(('Dolby Vision', const Color(0xFF8B5CF6)));
+    } else if (name.contains('hdr10+') || name.contains('hdr10plus')) {
+      tags.add(('HDR10+', const Color(0xFFF97316)));
+    } else if (name.contains('vivid')) {
+      tags.add(('HDR Vivid', const Color(0xFFEC4899)));
+    } else if (isHdr) {
+      tags.add((gamma == 'hlg' ? 'HLG' : 'HDR10', const Color(0xFFF59E0B)));
+    } else {
+      tags.add(('SDR', const Color(0xFF64748B)));
+    }
+    final ac = (_props['audio-codec'] ?? '').toLowerCase();
+    final ch = int.tryParse(_props['audio-params/channel-count'] ?? '') ?? 0;
+    if (name.contains('atmos') || ac.contains('atmos')) {
+      tags.add(('Dolby Atmos', const Color(0xFF06B6D4)));
+    } else if (name.contains('dts:x') || name.contains('dtsx')) {
+      tags.add(('DTS:X', const Color(0xFF3B82F6)));
+    } else if (ac.contains('truehd')) {
+      tags.add(('TrueHD', const Color(0xFF3B82F6)));
+    } else if (ac.contains('dts')) {
+      tags.add(('DTS', const Color(0xFF3B82F6)));
+    } else if (ac.contains('eac3')) {
+      tags.add(('Dolby Digital+', const Color(0xFF06B6D4)));
+    } else if (ac.contains('ac3')) {
+      tags.add(('Dolby Digital', const Color(0xFF06B6D4)));
+    } else if (ac.contains('aac')) {
+      tags.add(('AAC', const Color(0xFF94A3B8)));
+    } else if (ac.contains('flac')) {
+      tags.add(('FLAC', const Color(0xFF22C55E)));
+    }
+    if (ch >= 6) tags.add(('${ch - 1}.1 声道', const Color(0xFF94A3B8)));
+    _formatTagShown = true;
+    setState(() {
+      _formatTags = tags;
+      _formatTagVisible = true;
+    });
+    _formatTagTimer?.cancel();
+    _formatTagTimer = Timer(const Duration(milliseconds: 3500), () {
+      if (mounted) setState(() => _formatTagVisible = false);
+    });
+    AppLog.info('播放', '起播格式标签: ${tags.map((e) => e.$1).join(' / ')}');
+  }
+
+  /// HDR→SDR 四档：0 自然 1 明亮 2 更亮 3 原始。
+  /// HDR 直通表面可能忽略色调映射，标准输出/普通屏时生效。
+  Future<void> _applyHdrTone() async {
+    final (tm, boost, peak) = switch (_hdrToneMode) {
+      1 => ('mobius', '1.2', '300'),
+      2 => ('reinhard', '1.6', '400'),
+      3 => ('clip', '1.0', '1000'),
+      _ => ('bt.2390', '1.0', '203'),
+    };
+    await _setProp('tone-mapping', tm);
+    await _setProp('tone-mapping-max-boost', boost);
+    await _setProp('target-peak', peak);
+    await _setProp('hdr-compute-peak', _hdrToneMode == 3 ? 'no' : 'yes');
+  }
+
+  /// 画质档位：0 流畅 1 均衡 2 画质（缩放/去色带/缓存）。
+  Future<void> _applyQualityProfile() async {
+    final props = switch (_qualityProfile) {
+      0 => {
+        'scale': 'bilinear',
+        'cscale': 'bilinear',
+        'dscale': 'bilinear',
+        'deband': 'no',
+        'interpolation': 'no',
+        'demuxer-max-bytes': '64MiB',
+        'demuxer-max-back-bytes': '32MiB',
+      },
+      2 => {
+        'scale': 'ewa_lanczossharp',
+        'cscale': 'ewa_lanczossoft',
+        'dscale': 'mitchell',
+        'deband': 'yes',
+        'deband-iterations': '2',
+        'interpolation': 'yes',
+        'tscale': 'oversample',
+        'demuxer-max-bytes': '256MiB',
+        'demuxer-max-back-bytes': '128MiB',
+      },
+      _ => {
+        'scale': 'spline36',
+        'cscale': 'mitchell',
+        'dscale': 'mitchell',
+        'deband': 'yes',
+        'deband-iterations': '1',
+        'interpolation': 'no',
+        'demuxer-max-bytes': '128MiB',
+        'demuxer-max-back-bytes': '64MiB',
+      },
+    };
+    for (final e in props.entries) {
+      await _setProp(e.key, e.value);
+    }
+  }
+
+  // ---------- 智能选字幕轨（简中优先，用户手选后不覆盖） ----------
+  void _maybeSmartSubtitle() {
+    if (!cfgBool('smartSubtitle', true) || _subUserPicked) return;
+    final subs = _player.state.tracks.subtitle
+        .where((t) => t.id != 'no' && t.id != 'auto')
+        .toList();
+    if (subs.isEmpty) return;
+    final sig = subs.map((t) => t.id).join(',');
+    if (sig == _tracksSig) return;
+    _tracksSig = sig;
+    int score(SubtitleTrack t) {
+      final s = '${t.title ?? ''} ${t.language ?? ''}'.toLowerCase();
+      if (s.contains('简') ||
+          s.contains('chs') ||
+          s.contains('zh-hans') ||
+          s.contains('hans') ||
+          s.contains('gb'))
+        return 0;
+      if (s.contains('繁') ||
+          s.contains('cht') ||
+          s.contains('zh-hant') ||
+          s.contains('hant') ||
+          s.contains('big5'))
+        return 2;
+      if (s.contains('中文') ||
+          s.contains('chi') ||
+          s.contains('zho') ||
+          s.contains('zh'))
+        return 1;
+      if (s.contains('双语')) return 1;
+      if (s.contains('eng') || s.contains('english') || s.contains('英'))
+        return 3;
+      return 4;
+    }
+
+    subs.sort((a, b) => score(a).compareTo(score(b)));
+    final best = subs.first;
+    if (score(best) <= 3 && _player.state.track.subtitle.id != best.id) {
+      _player.setSubtitleTrack(best);
+      AppLog.info('字幕', '智能选轨: ${best.title ?? best.language ?? best.id}');
+    }
+  }
+
+  // ---------- AI 实时翻译 ----------
+  bool get _aiOn => cfgBool('aiTranslateEnabled', false);
+
+  Future<void> _aiTick() async {
+    if (!_aiOn || !mounted) return;
+    if (!AiTranslator.configured) return;
+    final pos =
+        _player.state.position +
+        Duration(milliseconds: (_subDelay * 1000).round());
+    String current = '';
+    if (_extCues.isNotEmpty) {
+      for (final c in _extCues) {
+        if (pos >= c.start && pos <= c.end) {
+          current = c.text;
+          break;
+        }
+        if (c.start > pos) break;
+      }
+      // 预译接下来 24 句，一次批量请求，后续零延迟
+      final idx = _extCues.indexWhere((c) => c.end >= pos);
+      if (idx >= 0 && idx != _aiPrefetchAt) {
+        _aiPrefetchAt = idx;
+        final upcoming = _extCues
+            .skip(idx)
+            .take(24)
+            .map((c) => c.text)
+            .toList();
+        unawaited(
+          AiTranslator.translateBatch(upcoming).then((_) {
+            if (mounted) setState(() {});
+          }),
+        );
+      }
+    } else {
+      current = (_props['sub-text'] ?? '').trim();
+    }
+    if (current.isEmpty) {
+      if (_aiOriginal.isNotEmpty && mounted) {
+        setState(() {
+          _aiOriginal = '';
+          _aiTranslated = '';
+        });
+      }
+      return;
+    }
+    if (current == _aiOriginal) return;
+    final cached = AiTranslator.cached(current);
+    setState(() {
+      _aiOriginal = current;
+      _aiTranslated = cached ?? '';
+    });
+    if (cached == null && AiTranslator.needsTranslate(current) && !_aiBusy) {
+      _aiBusy = true;
+      try {
+        final r = await AiTranslator.translateLine(current);
+        if (mounted && r != null && _aiOriginal == current) {
+          setState(() => _aiTranslated = r);
+        }
+      } finally {
+        _aiBusy = false;
+      }
+    }
+  }
+
+  // ---------- 字幕搜索 ----------
+  void _showSubtitleSearch() {
+    _hideTimer?.cancel();
+    final ctrl = TextEditingController(
+      text: _epName.isEmpty ? widget.title : '${widget.title} $_epName',
+    );
+    var loading = false;
+    var searched = false;
+    var autoStarted = false;
+    List<SubtitleHit> hits = const [];
+    Map<String, String> status = const {};
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) {
+          Future<void> doSearch() async {
+            final kw = ctrl.text.trim();
+            if (kw.isEmpty || loading) return;
+            setSheet(() => loading = true);
+            final (r, st) = await searchSubtitlesAll(kw);
+            if (!sheetCtx.mounted) return;
+            setSheet(() {
+              hits = r;
+              status = st;
+              loading = false;
+              searched = true;
+            });
+          }
+
+          if (!autoStarted) {
+            autoStarted = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) => doSearch());
+          }
+          return _sheetShell(
+            '字幕搜索 · Assrt/迅雷/字幕猫',
+            SizedBox(
+              height: MediaQuery.of(sheetCtx).size.height * 0.62,
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: ctrl,
+                          decoration: const InputDecoration(
+                            hintText: '片名 / 集名',
+                            isDense: true,
+                          ),
+                          onSubmitted: (_) => doSearch(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: loading ? null : doSearch,
+                        child: Text(loading ? '搜索中…' : '搜索'),
+                      ),
+                    ],
+                  ),
+                  if (status.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          status.entries
+                              .map((e) => '${e.key} ${e.value}')
+                              .join(' · '),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : hits.isEmpty
+                        ? Center(
+                            child: Text(
+                              searched ? '没搜到，改关键词试试' : '点搜索聚合三源字幕',
+                              style: const TextStyle(color: Colors.grey),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: hits.length,
+                            itemBuilder: (_, i) {
+                              final h = hits[i];
+                              return ListTile(
+                                dense: true,
+                                leading: Chip(
+                                  label: Text(
+                                    h.source,
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                title: Text(
+                                  h.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                                subtitle: Text(
+                                  h.detail,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                trailing: const Icon(Icons.download, size: 18),
+                                onTap: () async {
+                                  _toast('下载字幕「${h.name}」…');
+                                  try {
+                                    final (path, cues) = await downloadSubtitle(
+                                      h,
+                                    );
+                                    if (!mounted) return;
+                                    _extCues = cues;
+                                    _aiPrefetchAt = -1;
+                                    _subUserPicked = true;
+                                    await _player.setSubtitleTrack(
+                                      SubtitleTrack.uri(
+                                        path,
+                                        title: h.name,
+                                        language: 'chi',
+                                      ),
+                                    );
+                                    await _setProp(
+                                      'sub-visibility',
+                                      _aiOn ? 'no' : 'yes',
+                                    );
+                                    if (sheetCtx.mounted) {
+                                      Navigator.pop(sheetCtx);
+                                    }
+                                    _toast(_aiOn ? '字幕已加载，AI 实时翻译中' : '字幕已加载');
+                                  } catch (e) {
+                                    AppLog.warn('字幕', '下载失败: $e');
+                                    _toast('字幕下载失败：$e');
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    ).whenComplete(() {
+      ctrl.dispose();
+      _armHide();
+    });
+  }
+
   Future<void> _pollBadges() async {
     const names = [
       'width',
@@ -4472,6 +4877,11 @@ class _PlayerPageState extends State<PlayerPage> {
       'estimated-frame-number',
       'vid',
       'video-format',
+      'audio-params/channel-count',
+      'audio-params/format',
+      'video-params/colormatrix',
+      'video-params/colorlevels',
+      'sub-text',
     ];
     final values = await Future.wait(names.map(_prop));
     if (!mounted) return;
@@ -4492,6 +4902,8 @@ class _PlayerPageState extends State<PlayerPage> {
       }
     } catch (_) {}
     if (changed) setState(() {});
+    _maybeShowFormatTag();
+    _maybeSmartSubtitle();
     _videoWatchdog();
     // 卡顿检测：缓冲中且进度 12 秒没推进 -> 自动换线
     final since = _bufferingSince;
@@ -4582,6 +4994,10 @@ class _PlayerPageState extends State<PlayerPage> {
       const Duration(seconds: 1),
       (_) => _pollBadges(),
     );
+    _subTimer = Timer.periodic(
+      const Duration(milliseconds: 400),
+      (_) => _aiTick(),
+    );
     _clockTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -4597,6 +5013,8 @@ class _PlayerPageState extends State<PlayerPage> {
     );
     _hideTimer?.cancel();
     _badgeTimer?.cancel();
+    _subTimer?.cancel();
+    _formatTagTimer?.cancel();
     _clockTimer?.cancel();
     _errSub?.cancel();
     _bufSub?.cancel();
@@ -5098,6 +5516,8 @@ class _PlayerPageState extends State<PlayerPage> {
                           label: const Text('关闭字幕'),
                           selected: _player.state.track.subtitle.id == 'no',
                           onSelected: (_) {
+                            _subUserPicked = true;
+                            _extCues = const [];
                             _player.setSubtitleTrack(SubtitleTrack.no());
                             setSheet(() {});
                           },
@@ -5107,12 +5527,141 @@ class _PlayerPageState extends State<PlayerPage> {
                             label: Text(t.title ?? t.language ?? '字幕 ${t.id}'),
                             selected: _player.state.track.subtitle.id == t.id,
                             onSelected: (_) {
+                              _subUserPicked = true;
+                              _extCues = const [];
                               _player.setSubtitleTrack(t);
                               setSheet(() {});
                             },
                           ),
                       ],
                     ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ActionChip(
+                        avatar: const Icon(Icons.search, size: 16),
+                        label: const Text('搜索字幕 Assrt/迅雷/字幕猫'),
+                        onPressed: () {
+                          Navigator.pop(sheetCtx);
+                          _showSubtitleSearch();
+                        },
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.translate, size: 16),
+                        label: Text(_aiOn ? 'AI翻译 开' : 'AI翻译 关'),
+                        onPressed: () async {
+                          if (!_aiOn && !AiTranslator.configured) {
+                            _toast('先去 设置→播放器→AI翻译 填 DeepSeek/OpenAI Key');
+                            return;
+                          }
+                          final v = !_aiOn;
+                          await setCfg('aiTranslateEnabled', v);
+                          await _setProp('sub-visibility', v ? 'no' : 'yes');
+                          setSheet(() {});
+                          setState(() {});
+                          _toast(v ? 'AI 实时翻译已开' : 'AI 翻译已关');
+                        },
+                      ),
+                    ],
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text('字幕时间偏移', style: TextStyle(color: Colors.grey)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: () async {
+                            _subDelay = (_subDelay - 0.5).clamp(-30, 30);
+                            await setCfg('subtitleDelay', _subDelay);
+                            await _setProp('sub-delay', _subDelay.toString());
+                            setSheet(() {});
+                          },
+                        ),
+                        Text('${_subDelay.toStringAsFixed(1)} 秒'),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: () async {
+                            _subDelay = (_subDelay + 0.5).clamp(-30, 30);
+                            await setCfg('subtitleDelay', _subDelay);
+                            await _setProp('sub-delay', _subDelay.toString());
+                            setSheet(() {});
+                          },
+                        ),
+                        TextButton(
+                          onPressed: () async {
+                            _subDelay = 0;
+                            await setCfg('subtitleDelay', 0.0);
+                            await _setProp('sub-delay', '0');
+                            setSheet(() {});
+                          },
+                          child: const Text('归零'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(
+                      'HDR→SDR 映射',
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final (i, label) in [
+                          (0, '自然'),
+                          (1, '明亮'),
+                          (2, '更亮'),
+                          (3, '原始'),
+                        ])
+                          ChoiceChip(
+                            label: Text(label),
+                            selected: _hdrToneMode == i,
+                            onSelected: (_) async {
+                              _hdrToneMode = i;
+                              await setCfg('hdrToneMode', i);
+                              await _applyHdrTone();
+                              setSheet(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text('画质档位', style: TextStyle(color: Colors.grey)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final (i, label) in [
+                          (0, '流畅'),
+                          (1, '均衡'),
+                          (2, '画质'),
+                        ])
+                          ChoiceChip(
+                            label: Text(label),
+                            selected: _qualityProfile == i,
+                            onSelected: (_) async {
+                              _qualityProfile = i;
+                              await setCfg('qualityProfile', i);
+                              await _applyQualityProfile();
+                              setSheet(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 8),
                 ],
               ),
@@ -5440,6 +5989,82 @@ class _PlayerPageState extends State<PlayerPage> {
                             ),
                           ),
                         ],
+                      ],
+                    ),
+                  ),
+                ),
+              // 起播格式大标签（HDR/音频，3.5 秒淡出）
+              if (_formatTagVisible && _formatTags.isNotEmpty)
+                Positioned(
+                  left: 24,
+                  top: MediaQuery.of(context).size.height * 0.30,
+                  child: IgnorePointer(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final t in _formatTags)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: t.$2, width: 1.4),
+                            ),
+                            child: Text(
+                              t.$1,
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.6,
+                                color: t.$2,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              // AI 实时翻译字幕（译文大字，原文可选小字）
+              if (_aiOn && _aiTranslated.isNotEmpty)
+                Positioned(
+                  left: 40,
+                  right: 40,
+                  bottom: _show ? 118 : 36,
+                  child: IgnorePointer(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (cfgBool('aiShowOriginal', false) &&
+                            _aiOriginal.isNotEmpty)
+                          Text(
+                            _aiOriginal,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Colors.white70,
+                              shadows: [
+                                Shadow(color: Colors.black, blurRadius: 6),
+                              ],
+                            ),
+                          ),
+                        Text(
+                          _aiTranslated,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 19 * cfgNum('subtitleScale', 1.0),
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                            shadows: const [
+                              Shadow(color: Colors.black, blurRadius: 8),
+                              Shadow(color: Colors.black, blurRadius: 3),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -5849,6 +6474,8 @@ class _PlayerPageState extends State<PlayerPage> {
                               },
                             ),
                             const Spacer(),
+                            _pill('字幕', _showSubtitleSearch),
+                            const SizedBox(width: 8),
                             _pill('弹', () {
                               setState(() => _danmaku = !_danmaku);
                               _toast(_danmaku ? '暂无弹幕源' : '弹幕已关');
