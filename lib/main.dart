@@ -511,7 +511,10 @@ class Http {
   /// 回前台/恢复服务时丢弃旧连接池（切后台后连接多半已失效）。
   static void resetClient() {
     try {
-      _client.close(force: true);
+      // 不能 force 关：会取消在途外部请求（Connection attempt
+      // cancelled / Connection closed before full header）。
+      // 旧连接池等在途请求结束自己关，新请求走新池。
+      _client.close(force: false);
     } catch (_) {}
     _client = _newClient();
     _lastHealthOk = null;
@@ -575,7 +578,10 @@ class Http {
       } catch (e) {
         if (retryExternal &&
             !NodeEngine.isLocalUrl(target) &&
-            e is SocketException &&
+            (e is SocketException ||
+                (e is HttpException &&
+                    (e.message.contains('Connection closed') ||
+                        e.message.contains('Connection attempt cancelled')))) &&
             attempt < 2) {
           final wait = attempt == 0 ? 2 : 4;
           AppLog.warn(
