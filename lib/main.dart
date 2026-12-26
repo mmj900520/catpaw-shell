@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
@@ -1214,6 +1215,7 @@ class AppState extends ChangeNotifier {
   /// 服务恢复成功后递增，首页据此重新加载当前站源。
   int serviceGeneration = 0;
   bool _serviceReadyOnce = false;
+  bool _bgUpdating = false; // 订阅后台更新单飞
   Future<bool>? _recovering;
 
   AppState() {
@@ -1455,13 +1457,94 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  static String _normTitle(String t) => t
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\s·・:：,，.。!！?？\-—_《》<>\[\]【】()]'), '');
+
+  /// 跨源找回（借鉴 CatClawVideo/UZN）：原站源失效或被删时，
+  /// 并发搜其他站源同名片，精确同名优先；找到后把历史/收藏/追剧
+  /// 里的旧条目迁移到新站源，保留集名与播放进度。
+  Future<(Site, Vod)?> recoverAcrossSources(
+    Map<String, dynamic> item,
+  ) async {
+    final name = '${item['name'] ?? ''}'.trim();
+    if (name.isEmpty) return null;
+    final target = _normTitle(name);
+    final candidates = sites
+        .where(
+          (x) =>
+              x.api.isNotEmpty &&
+              x.key != '${item['siteKey']}' &&
+              !isWebpageSite(x),
+        )
+        .toList();
+    (Site, Vod)? exact;
+    (Site, Vod)? fuzzy;
+    var index = 0;
+    Future<void> worker() async {
+      while (exact == null) {
+        final i = index++;
+        if (i >= candidates.length) return;
+        final site = candidates[i];
+        try {
+          final data = await Http.postJson('${site.apiBase}/search', {
+            'wd': name,
+            'page': 1,
+            'quick': true,
+          }, timeout: const Duration(seconds: 12));
+          final list = (data is Map && data['list'] is List)
+              ? (data['list'] as List)
+                    .whereType<Map>()
+                    .map((e) => Vod.fromJson(e.cast<String, dynamic>()))
+                    .where((v) => v.name.isNotEmpty && v.id.isNotEmpty)
+                    .toList()
+              : <Vod>[];
+          for (final v in list) {
+            final n = _normTitle(v.name);
+            if (n == target) {
+              exact ??= (site, v);
+              return;
+            }
+            if (fuzzy == null && (n.contains(target) || target.contains(n))) {
+              fuzzy = (site, v);
+            }
+          }
+        } catch (_) {
+          // 失效源/超时自动跳过
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 12; i++) worker()]);
+    final found = exact ?? fuzzy;
+    if (found == null) return null;
+    final (site, vod) = found;
+    AppLog.info('跨源找回', '「$name」已迁移到「${site.name}」');
+    for (final list in [history, favorites, tracking]) {
+      for (final e in list) {
+        if (e['siteKey'] == item['siteKey'] && e['vodId'] == item['vodId']) {
+          e['siteKey'] = site.key;
+          e['siteName'] = site.name;
+          e['vodId'] = vod.id;
+          if (vod.pic.isNotEmpty) e['pic'] = vod.pic;
+          // epName/position/duration/progress 原样保留，续播不断
+        }
+      }
+    }
+    await savePref('history', jsonEncode(history));
+    await savePref('favorites', jsonEncode(favorites));
+    await savePref('tracking', jsonEncode(tracking));
+    notifyListeners();
+    return found;
+  }
+
   void setStatus(String s) {
     status = s;
     log(s);
     notifyListeners();
   }
 
-  Future<void> loadSource() async {
+  Future<void> loadSource({bool forceUpdate = false}) async {
     if (busy) return;
     busy = true;
     notifyListeners();
@@ -1514,21 +1597,46 @@ class AppState extends ChangeNotifier {
       final bundleChanged = NodeEngine.bundleDir != bundleDir.path;
       final indexFile = File('${bundleDir.path}/index.js');
       final configFile = File('${bundleDir.path}/index.config.js');
+      // 订阅后台更新（借鉴 UZN）：上次后台下载的新源包暂存为
+      // .pending，本次启动先应用再起服务，不阻塞打开。
+      final pendingFile = File('${bundleDir.path}/index.js.pending');
+      final pendingCfgFile =
+          File('${bundleDir.path}/index.config.js.pending');
+      var appliedPending = false;
+      if (await pendingFile.exists()) {
+        try {
+          await pendingFile.rename(indexFile.path);
+          if (await pendingCfgFile.exists()) {
+            await pendingCfgFile.rename(configFile.path);
+          }
+          appliedPending = true;
+          AppLog.info('服务', '已应用后台下载的新源包');
+        } catch (e) {
+          AppLog.warn('服务', '应用暂存源包失败，继续用本地包: $e');
+        }
+      }
 
       // 启动订阅更新时机：每次启动 / 每天一次 / 仅手动（已有包时跳过检查）
       final timing = '${cfg['updateTiming'] ?? 'startup'}';
       final lastCheck = (cfg['lastUpdateCheck'] as num?)?.toInt() ?? 0;
       final skipCheck =
+          !forceUpdate &&
           await indexFile.exists() &&
           (timing == 'manual' ||
               cfg['autoCheckUpdate'] == false ||
               (timing == 'daily' &&
                   DateTime.now().millisecondsSinceEpoch - lastCheck <
                       24 * 3600 * 1000));
-      setStatus(skipCheck ? '使用本地源包…' : '检查源更新…');
-      var downloaded = false;
+      final hasLocal = await indexFile.exists();
+      // 已有本地包且非手动强制：先用本地包启动，更新检查放
+      // 后台异步做、下载暂存，下次启动生效（不阻塞打开）。
+      final deferCheck = hasLocal && !forceUpdate && !skipCheck;
+      setStatus(
+        skipCheck || deferCheck ? '使用本地源包…' : '检查源更新…',
+      );
+      var downloaded = appliedPending;
       try {
-        if (skipCheck) throw const _SkipUpdateCheck();
+        if (skipCheck || deferCheck) throw const _SkipUpdateCheck();
         cfg['lastUpdateCheck'] = DateTime.now().millisecondsSinceEpoch;
         await saveCfg();
         final md5Text = utf8
@@ -1631,6 +1739,9 @@ class AppState extends ChangeNotifier {
       }
       await saveNamedList('subscriptions', subscriptions);
       setStatus('就绪：${sites.length} 个站源');
+      if (deferCheck) {
+        unawaited(_backgroundUpdateCheck(sourceUrl, bundleDir.path));
+      }
       unawaited(AppLog.ingestNode());
     } catch (e) {
       AppLog.error('服务', '加载订阅失败: $e');
@@ -1639,6 +1750,64 @@ class AppState extends ChangeNotifier {
     } finally {
       busy = false;
       notifyListeners();
+    }
+  }
+  /// 后台检查订阅更新：下载新源包暂存为 .pending，
+  /// 不打断当前会话，下次启动 loadSource 时应用。
+  Future<void> _backgroundUpdateCheck(String url, String dir) async {
+    if (_bgUpdating) return;
+    _bgUpdating = true;
+    try {
+      cfg['lastUpdateCheck'] = DateTime.now().millisecondsSinceEpoch;
+      await saveCfg();
+      final md5Text = utf8.decode(await Http.getBytes(url)).trim().toLowerCase();
+      final remoteMd5 = RegExp(r'[0-9a-f]{32}').firstMatch(md5Text)?.group(0);
+      if (remoteMd5 == null) return;
+      final indexFile = File('$dir/index.js');
+      if (await indexFile.exists() &&
+          md5.convert(await indexFile.readAsBytes()).toString() ==
+              remoteMd5) {
+        return; // 已是最新
+      }
+      final pendingFile = File('$dir/index.js.pending');
+      if (await pendingFile.exists() &&
+          md5.convert(await pendingFile.readAsBytes()).toString() ==
+              remoteMd5) {
+        return; // 已暂存同一版
+      }
+      final base = url.endsWith('.md5') ? url.substring(0, url.length - 4) : url;
+      final jsBytes = await Http.getBytes(
+        base,
+        timeout: const Duration(seconds: 120),
+      );
+      if (md5.convert(jsBytes).toString() != remoteMd5) {
+        AppLog.warn('服务', '后台源包 MD5 校验失败，已丢弃');
+        return;
+      }
+      await pendingFile.writeAsBytes(jsBytes, flush: true);
+      final cfgBase = base.replaceAll(
+        RegExp(r'index\.js$'),
+        'index.config.js',
+      );
+      try {
+        final cfgBytes = await Http.getBytes(cfgBase);
+        await File('$dir/index.config.js.pending')
+            .writeAsBytes(cfgBytes, flush: true);
+      } catch (_) {
+        // 配置下载失败只换主包，旧配置保留
+        final stale = File('$dir/index.config.js.pending');
+        if (await stale.exists()) await stale.delete();
+      }
+      cfg['pendingUpdateAt'] = DateTime.now().millisecondsSinceEpoch;
+      await saveCfg();
+      AppLog.info('服务', '新源包已后台下载暂存，下次启动生效');
+      if (url == sourceUrl) {
+        setStatus('就绪：${sites.length} 个站源 · 新源包下次启动生效');
+      }
+    } catch (e) {
+      AppLog.warn('服务', '后台检查源更新失败: $e');
+    } finally {
+      _bgUpdating = false;
     }
   }
 }
@@ -2711,8 +2880,22 @@ class DetailPage extends StatefulWidget {
   State<DetailPage> createState() => _DetailPageState();
 }
 
-class _DetailPageState extends State<DetailPage> {
+class _DetailPageState extends State<DetailPage>
+    with WidgetsBindingObserver {
   String _status = '加载详情…';
+  // 详情小窗预览（借鉴 UZN）：进详情自动静音播续播集，
+  // 点全屏带当前进度进播放页，不重新解析。
+  Player? _previewPlayer;
+  VideoController? _previewController;
+  PlaySource? _previewSrc;
+  Episode? _previewEp;
+  String _previewFlag = '';
+  int _previewIndex = 0;
+  bool _previewMuted = true;
+  bool _previewFailed = false;
+  bool _previewPausedByUser = false;
+  StreamSubscription<String>? _previewErrSub;
+  final ScrollController _detailScroll = ScrollController();
   Map<String, dynamic> _vod = {};
   Map<String, List<Episode>> _lines = {};
   String _flag = '';
@@ -2728,7 +2911,135 @@ class _DetailPageState extends State<DetailPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // 预览滚出画面自动暂停，滚回顶部恢复
+    _detailScroll.addListener(() {
+      final player = _previewPlayer;
+      if (player == null || _previewFailed) return;
+      if (_detailScroll.offset > 320 && player.state.playing) {
+        player.pause();
+      } else if (_detailScroll.offset < 80 &&
+          !player.state.playing &&
+          !_previewPausedByUser) {
+        player.play();
+      }
+    });
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _previewErrSub?.cancel();
+    _detailScroll.dispose();
+    _previewPlayer?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _previewPlayer?.pause();
+    } else if (state == AppLifecycleState.resumed &&
+        !_previewPausedByUser &&
+        !_previewFailed) {
+      _previewPlayer?.play();
+    }
+  }
+
+  Future<void> _startPreview() async {
+    if (!cfgBool('detailPreview', true) || _previewPlayer != null) return;
+    final target = _continueTarget;
+    if (target == null) return;
+    try {
+      final src = await _resolve(target.$3);
+      if (src == null || src.webOnly || !mounted) return;
+      final h = _historyItem;
+      final resume = (h != null && '${h['epName']}' == target.$3.name)
+          ? (h['position'] as num?)?.toInt() ?? 0
+          : 0;
+      final dur = (h?['duration'] as num?)?.toInt() ?? 0;
+      final player = Player(
+        configuration: const PlayerConfiguration(
+          title: 'CatPaw Preview',
+          bufferSize: 32 * 1024 * 1024,
+        ),
+      );
+      _previewPlayer = player;
+      _previewController = VideoController(player);
+      _previewSrc = src;
+      _previewEp = target.$3;
+      _previewFlag = target.$1;
+      _previewIndex = target.$2;
+      _previewErrSub = player.stream.error.listen((e) {
+        if (e.isNotEmpty && mounted) {
+          AppLog.warn('播放', '详情预览失败，回退海报: $e');
+          setState(() => _previewFailed = true);
+        }
+      });
+      await player.setVolume(0);
+      await player.open(
+        Media(
+          src.url,
+          httpHeaders: {
+            'User-Agent':
+                'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+            ...src.headers,
+          },
+          start: (dur > 0 && resume / dur > 0.95)
+              ? Duration.zero
+              : Duration(seconds: resume),
+        ),
+      );
+      if (mounted) setState(() {});
+    } catch (e) {
+      AppLog.warn('播放', '详情预览解析失败，回退海报: $e');
+      if (mounted) setState(() => _previewFailed = true);
+    }
+  }
+
+  Future<void> _expandPreview() async {
+    final player = _previewPlayer;
+    final src = _previewSrc;
+    final ep = _previewEp;
+    if (player == null || src == null || ep == null) return;
+    final pos = player.state.position;
+    await player.pause();
+    await _recordHistory(
+      ep,
+      position: pos.inSeconds,
+      duration: player.state.duration.inSeconds,
+    );
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PlayerPage(
+          title: _name,
+          epName: ep.name,
+          url: src.url,
+          headers: src.headers,
+          qualities: src.qualities,
+          backdrop: _backdrop,
+          lines: _lines,
+          flag: _previewFlag,
+          epIndex: _previewIndex,
+          resolveEpisode: _resolve,
+          startPosition: pos,
+          onProgress: (p, total, cur) => _recordHistory(
+            cur ?? ep,
+            position: p.inSeconds,
+            duration: total.inSeconds,
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    // 回详情后预览从播放页进度继续静音播
+    final h = _historyItem;
+    final back = (h?['position'] as num?)?.toInt() ?? 0;
+    if (back > 0) await player.seek(Duration(seconds: back));
+    if (!_previewPausedByUser && !_previewFailed) await player.play();
+    setState(() {});
   }
 
   Future<void> _load() async {
@@ -2773,6 +3084,7 @@ class _DetailPageState extends State<DetailPage> {
         _flag = lines.keys.isEmpty ? '' : lines.keys.first;
         _status = lines.isEmpty ? '无播放线路' : '';
       });
+      unawaited(_startPreview());
       _loadTmdb();
     } catch (e) {
       AppLog.error('请求', '详情加载失败「$_name」: $e');
@@ -2950,6 +3262,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Future<void> _play(Episode ep, {String? flag, int? index}) async {
+    await _previewPlayer?.pause();
     setState(() => _status = '解析播放地址…');
     try {
       final src = await _resolve(ep);
@@ -2992,7 +3305,12 @@ class _DetailPageState extends State<DetailPage> {
             ),
           ),
         );
-        if (mounted) setState(() {});
+        if (mounted) {
+          if (!_previewPausedByUser && !_previewFailed) {
+            unawaited(_previewPlayer?.play() ?? Future.value());
+          }
+          setState(() {});
+        }
       }
       if (mounted) setState(() => _status = '');
     } catch (e) {
@@ -3398,6 +3716,7 @@ class _DetailPageState extends State<DetailPage> {
             ),
           ),
           CustomScrollView(
+            controller: _detailScroll,
             slivers: [
               SliverAppBar(
                 expandedHeight: (MediaQuery.sizeOf(context).height * 0.6).clamp(
@@ -3518,6 +3837,68 @@ class _DetailPageState extends State<DetailPage> {
                   background: Stack(
                     fit: StackFit.expand,
                     children: [
+                      if (_previewPlayer != null &&
+                          _previewController != null &&
+                          !_previewFailed)
+                        Video(
+                          controller: _previewController!,
+                          fit: BoxFit.cover,
+                          controls: (_) => const SizedBox.shrink(),
+                        ),
+                      if (_previewPlayer != null && !_previewFailed)
+                        Positioned(
+                          right: 12,
+                          bottom: 104,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Glass(
+                                radius: 18,
+                                dark: true,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 36,
+                                    minHeight: 36,
+                                  ),
+                                  icon: Icon(
+                                    _previewMuted
+                                        ? Icons.volume_off
+                                        : Icons.volume_up,
+                                    size: 18,
+                                    color: Colors.white,
+                                  ),
+                                  onPressed: () {
+                                    setState(
+                                      () => _previewMuted = !_previewMuted,
+                                    );
+                                    _previewPlayer?.setVolume(
+                                      _previewMuted ? 0 : 100,
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Glass(
+                                radius: 18,
+                                dark: true,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 36,
+                                    minHeight: 36,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.fullscreen,
+                                    size: 18,
+                                    color: Colors.white,
+                                  ),
+                                  onPressed: _expandPreview,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       Positioned(
                         left: 16,
                         right: 16,
@@ -4130,12 +4511,26 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _aiBusy = false;
   int _aiPrefetchAt = -1;
   Timer? _clockTimer;
+  Timer? _sleepTimer;
+  int _sleepMinutes = 0; // 0 关，-1 播完本集
+  final Map<String, PlaySource> _preloaded = {}; // 下一集预解析缓存
+  bool _preloading = false;
   StreamSubscription<String>? _errSub;
   final Map<String, String> _props = {};
   int? _battery;
   DateTime _now = DateTime.now();
   Duration _seekTarget = Duration.zero;
   bool _seeking = false;
+  // 进度条缩略图（借鉴 UZN）：第二路静音播放器 seek 到目标
+  // 位置截帧，按 10 秒分桶缓存，拖动时显示。
+  Player? _thumbPlayer;
+  VideoController? _thumbController;
+  String _thumbUrl = '';
+  Uint8List? _thumbBytes;
+  Timer? _thumbTimer;
+  bool _thumbBusy = false;
+  Duration? _thumbPending;
+  final Map<int, Uint8List> _thumbCache = {};
   int _skipIntro = 0;
   int _skipOutro = 0;
   bool _outroTriggered = false;
@@ -4228,6 +4623,9 @@ class _PlayerPageState extends State<PlayerPage> {
     _aiOriginal = '';
     _aiTranslated = '';
     _aiPrefetchAt = -1;
+    _thumbCache.clear();
+    _thumbBytes = null;
+    _thumbUrl = '';
     _lastFrameNum = -1;
     _lastFramePos = Duration.zero;
     _lastFrameAdvance = DateTime.now();
@@ -4900,6 +5298,31 @@ class _PlayerPageState extends State<PlayerPage> {
           _toast('已到片尾');
         }
       }
+      // 定时关闭「播完本集」：剩 2 秒内暂停退出，不自动连播
+      if (_sleepMinutes == -1 &&
+          dur > const Duration(seconds: 30) &&
+          pos >= dur - const Duration(seconds: 2)) {
+        _sleepMinutes = 0;
+        _player.pause();
+        _toast('播完本集，定时关闭');
+        if (mounted) Navigator.of(context).maybePop();
+      }
+      // 下一集预缓冲：到设定进度后台预解析下一集地址，切集免等待
+      if (cfgBool('preloadNext', true) &&
+          !_preloading &&
+          dur > const Duration(seconds: 60) &&
+          pos.inSeconds * 100 >=
+              dur.inSeconds * cfgInt('preloadAt', 80) &&
+          _epIndex + 1 < _eps.length &&
+          widget.resolveEpisode != null) {
+        final next = _eps[_epIndex + 1];
+        if (!_preloaded.containsKey(next.id)) {
+          _preloading = true;
+          widget.resolveEpisode!(next).then((src) {
+            if (src != null && !src.webOnly) _preloaded[next.id] = src;
+          }).catchError((_) {}).whenComplete(() => _preloading = false);
+        }
+      }
       if (pos > _lastPos + const Duration(milliseconds: 500)) {
         _lastPos = pos;
         _lastPosAdvance = DateTime.now();
@@ -4933,6 +5356,9 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
+    _thumbTimer?.cancel();
+    _thumbPlayer?.dispose();
+    _sleepTimer?.cancel();
     widget.onProgress?.call(
       _player.state.position,
       _player.state.duration,
@@ -5060,9 +5486,10 @@ class _PlayerPageState extends State<PlayerPage> {
       _toast('当前源不支持切集');
       return;
     }
-    _toast('解析 ${ep.name}…');
+    if (!_preloaded.containsKey(ep.id)) _toast('解析 ${ep.name}…');
     try {
-      final src = await widget.resolveEpisode!(ep);
+      final src = _preloaded.remove(ep.id) ??
+          await widget.resolveEpisode!(ep);
       if (!mounted) return;
       if (src == null || src.webOnly) {
         _toast('该集需网页解析，返回详情页播放');
@@ -5313,6 +5740,25 @@ class _PlayerPageState extends State<PlayerPage> {
     ).whenComplete(_armHide);
   }
 
+  /// 定时关闭（借鉴 UZN）：到时暂停并退出播放页；-1 为播完本集。
+  void _setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    _sleepMinutes = minutes;
+    if (minutes > 0) {
+      _sleepTimer = Timer(Duration(minutes: minutes), () {
+        if (!mounted) return;
+        _player.pause();
+        _toast('定时关闭：已暂停退出');
+        Navigator.of(context).maybePop();
+      });
+      _toast('$minutes 分钟后自动关闭');
+    } else if (minutes == -1) {
+      _toast('播完本集自动关闭');
+    } else {
+      _toast('定时关闭已取消');
+    }
+  }
+
   void _showSettings() {
     _hideTimer?.cancel();
     showModalBottomSheet(
@@ -5371,6 +5817,33 @@ class _PlayerPageState extends State<PlayerPage> {
                       final p = await SharedPreferences.getInstance();
                       await p.setBool('playerAutoSwitch', v);
                     },
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    child: Text('定时关闭', style: TextStyle(color: Colors.grey)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final (v, label) in [
+                          (0, '关'),
+                          (15, '15分钟'),
+                          (30, '30分钟'),
+                          (60, '60分钟'),
+                          (-1, '播完本集'),
+                        ])
+                          ChoiceChip(
+                            label: Text(label),
+                            selected: _sleepMinutes == v,
+                            onSelected: (_) {
+                              setSheet(() => _setSleepTimer(v));
+                              setState(() {});
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -5596,6 +6069,85 @@ class _PlayerPageState extends State<PlayerPage> {
     ).whenComplete(_armHide);
   }
 
+  void _requestThumb(Duration target) {
+    if (!cfgBool('seekThumbnail', true)) return;
+    final bucket = target.inSeconds ~/ 10;
+    final cached = _thumbCache[bucket];
+    if (cached != null) {
+      if (_thumbBytes != cached && mounted) {
+        setState(() => _thumbBytes = cached);
+      }
+      return;
+    }
+    _thumbTimer?.cancel();
+    _thumbTimer = Timer(const Duration(milliseconds: 250), () {
+      unawaited(_captureThumb(target));
+    });
+  }
+
+  Future<void> _captureThumb(Duration target) async {
+    if (_thumbBusy) {
+      _thumbPending = target;
+      return;
+    }
+    _thumbBusy = true;
+    try {
+      var player = _thumbPlayer;
+      if (player == null) {
+        player = Player(
+          configuration: const PlayerConfiguration(
+            title: 'CatPaw Thumb',
+            bufferSize: 16 * 1024 * 1024,
+          ),
+        );
+        _thumbPlayer = player;
+        _thumbController = VideoController(player);
+        await player.setVolume(0);
+        if (mounted) setState(() {}); // 挂上隐藏纹理，截帧才有画面
+      }
+      final headers = <String, String>{
+        'User-Agent':
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+        ..._headers,
+      };
+      if (_thumbUrl != _currentUrl) {
+        _thumbUrl = _currentUrl;
+        await player.open(
+          Media(_currentUrl, httpHeaders: headers, start: target),
+          play: false,
+        );
+      } else {
+        await player.seek(target);
+      }
+      // 等目标帧就绪：位置接近且不在缓冲，最多约 4 秒
+      for (var i = 0; i < 16; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!mounted) return;
+        final st = player.state;
+        if (!st.buffering &&
+            (st.position - target).abs() < const Duration(seconds: 3)) {
+          break;
+        }
+      }
+      final bytes = await player.screenshot();
+      if (bytes != null && mounted) {
+        _thumbCache[target.inSeconds ~/ 10] = bytes;
+        if (_seeking) setState(() => _thumbBytes = bytes);
+      }
+    } catch (e) {
+      AppLog.warn('播放', '进度缩略图截帧失败: $e');
+    } finally {
+      _thumbBusy = false;
+      final pending = _thumbPending;
+      _thumbPending = null;
+      if (pending != null &&
+          mounted &&
+          (pending - target).abs() > const Duration(seconds: 10)) {
+        unawaited(_captureThumb(pending));
+      }
+    }
+  }
+
   Future<void> _screenshot() async {
     try {
       final bytes = await _player.screenshot();
@@ -5766,6 +6318,8 @@ class _PlayerPageState extends State<PlayerPage> {
             if (target < Duration.zero) target = Duration.zero;
             if (target > dur) target = dur;
             _seekTarget = target;
+            _seeking = true;
+            _requestThumb(target);
             _showHud(
               '${deltaSec >= 0 ? '+' : ''}${deltaSec.round()}s  ${_fmt(target)} / ${_fmt(dur)}',
               deltaSec >= 0 ? Icons.fast_forward : Icons.fast_rewind,
@@ -5777,6 +6331,7 @@ class _PlayerPageState extends State<PlayerPage> {
           onHorizontalDragEnd: (d) {
             if (_locked) return;
             if (_dragTotalDx.abs() > 12) _player.seek(_seekTarget);
+            setState(() => _seeking = false);
           },
           onDoubleTapDown: (d) {
             if (_locked) return;
@@ -5836,6 +6391,70 @@ class _PlayerPageState extends State<PlayerPage> {
                       fit: fit,
                       controls: (_) => const SizedBox.shrink(),
                     ),
+              // 缩略图播放器的隐藏纹理（2x2 透明，只为截帧）
+              if (_thumbController != null)
+                Positioned(
+                  left: 0,
+                  bottom: 0,
+                  width: 2,
+                  height: 2,
+                  child: Opacity(
+                    opacity: 0,
+                    child: Video(
+                      controller: _thumbController!,
+                      controls: (_) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              // 拖动进度时的缩略图预览
+              if (_seeking && _thumbBytes != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 132,
+                  child: Center(
+                    child: Container(
+                      width: 168,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.white38),
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black54, blurRadius: 10),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Image.memory(
+                              _thumbBytes!,
+                              width: 168,
+                              height: 94,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                            ),
+                            Container(
+                              width: 168,
+                              color: Colors.black87,
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                _fmt(_seekTarget),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               // 手势层盖在原生视频层之上：平台视图可能吞掉点按，
               // 控件自动隐藏后点不回来。translucent 不挡外层
               // 拖动/双击/长按手势竞争。
@@ -6230,12 +6849,15 @@ class _PlayerPageState extends State<PlayerPage> {
                                           : 0,
                                       max: max > 0 ? max : 1,
                                       onChanged: max > 0
-                                          ? (v) => setState(() {
-                                              _seeking = true;
-                                              _seekTarget = Duration(
-                                                milliseconds: v.round(),
-                                              );
-                                            })
+                                          ? (v) {
+                                              setState(() {
+                                                _seeking = true;
+                                                _seekTarget = Duration(
+                                                  milliseconds: v.round(),
+                                                );
+                                              });
+                                              _requestThumb(_seekTarget);
+                                            }
                                           : null,
                                       onChangeEnd: (v) {
                                         _player.seek(
@@ -8546,11 +9168,38 @@ class _LibraryTabState extends State<LibraryTab> {
     if (mounted) setState(() {});
   }
 
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  Future<void> _recover(Map<String, dynamic> it) async {
+    _toast('原站源已失效，正在其他站源找回「${it['name']}」…');
+    final found = await appState.recoverAcrossSources(it);
+    if (!mounted) return;
+    if (found == null) {
+      _toast('其他站源也没找到「${it['name']}」');
+      return;
+    }
+    _toast('已找回，迁移到「${found.$1.name}」，进度保留');
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DetailPage(site: found.$1, vod: found.$2),
+      ),
+    );
+  }
+
   void _open(Map<String, dynamic> it) {
     final site = appState.sites
         .where((x) => x.key == it['siteKey'])
         .firstOrNull;
-    if (site == null) return;
+    if (site == null) {
+      // 站源被删/订阅切换后条目失效：自动跨源找回
+      _recover(it);
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DetailPage(
@@ -8564,6 +9213,7 @@ class _LibraryTabState extends State<LibraryTab> {
   Widget _historyRow(Map<String, dynamic> it) {
     return InkWell(
       onTap: () => _open(it),
+      onLongPress: () => _recover(it),
       borderRadius: BorderRadius.circular(12),
       child: Container(
         margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),

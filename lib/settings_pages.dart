@@ -2763,6 +2763,22 @@ class _PlayerPrefsPageState extends State<PlayerPrefsPage> {
               (v) => _set('preloadWifiOnly', v),
             ),
           ]),
+          setGroupLabel('详情与进度'),
+          setCard([
+            setSwitch(
+              '详情小窗预览',
+              '进详情自动静音播放，点全屏续播',
+              cfgBool('detailPreview', true),
+              (v) => _set('detailPreview', v),
+            ),
+            setDivider(),
+            setSwitch(
+              '进度条缩略图',
+              '拖动进度时显示目标画面预览',
+              cfgBool('seekThumbnail', true),
+              (v) => _set('seekThumbnail', v),
+            ),
+          ]),
         ],
       ),
     );
@@ -3021,7 +3037,7 @@ class _FeaturePageState extends State<FeaturePage> {
             setRow(
               Icons.update,
               '启动订阅更新时机',
-              timingNames[timing] ?? '每次启动',
+              '${timingNames[timing] ?? '每次启动'} · 后台检查，下次启动生效',
               () async {
                 final picked = await showModalBottomSheet<String>(
                   context: context,
@@ -3513,7 +3529,7 @@ class _DebugPageState extends State<DebugPage> {
                   onPressed: appState.busy
                       ? null
                       : () async {
-                          await appState.loadSource();
+                          await appState.loadSource(forceUpdate: true);
                           await _check();
                         },
                   child: const Text('重新加载订阅'),
